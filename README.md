@@ -393,7 +393,6 @@ phrasing to test the LLM assistant against later. The files stay on the Pi and a
 
 ## Coming next
 
-- Speed: time until the first feedback, why one IR send takes about 570 ms, fewer Telegram round trips.
 - Weekly report: hours run, kWh and SGD per aircon, habit nudges ("turn it on?" at your usual time) and an
   opt-in daily brief.
 

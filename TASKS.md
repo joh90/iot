@@ -5,7 +5,9 @@ Source of truth for decisions: `PLAN.md`. Build order: 1, 3, 2, 5, 6, 7 (4 = LLM
 Each numbered task gets a reviewer subagent before it is marked done.
 
 Where things stand (2026-11-22): phases 1, D, 3, 2, 4, 6, 8, 9 and 10 are shipped; build 5be2697 runs on the
-Pi. Left to build: 6.6 (speed) and Phase 7 (weekly report). Left for the user: D10, 6.5, 4.12, 4.14, 4.15.
+Pi. Left to build: Phase 7 (weekly report). Left for the user: D10 (reboot test). 6.6 dropped by the user.
+4.12, 4.14, 4.15 and 6.5 closed 2026-11-22 from the live logs (Oct-Nov: 434 ok turns, no errors; /stats,
+Pause and chat cards used; +30m never tapped, covered by tests).
 
 Status: `[ ]` pending, `[~]` in progress, `[r]` built, in review, `[u]` shipped, waiting for the user's live check,
 `[x]` done + reviewed, `[-]` dropped
@@ -89,8 +91,8 @@ Design: PLAN.md "Phase 6 decisions". No push alerts, no /help notice.
 | 6.2 | [x]    | Application subclass wraps `process_update`: one line per update (crash + offline drop included), lag_s + total_ms                                                                                 |
 | 6.3 | [x]    | Fill turns: intent from command/button, device service adds ir_ms + outcome; strangers `denied` (id, name, text); scheduler fires as surface `scheduler`; reviewed                                 |
 | 6.4 | [x]    | `/stats [days]` (any approved user, default 7, max 365, in a thread): p50/p95 by surface, lag, % under 300 ms, failures by who, slowest 3 RM/plugs, strangers, offline drops, LLM health; reviewed |
-| 6.5 | [u]    | Tests, README, reviewer per task; shipped 3347df5 -- user checks /stats (7 days, 1, 0, abc) on the live bot                                                                                        |
-| 6.6 | [ ]    | Speed (after Phase 4): time-until-feedback metric, why one IR send takes ~570 ms, fewer Telegram round trips                                                                                       |
+| 6.5 | [x]    | Tests, README, reviewer per task; shipped 3347df5 -- user checks /stats (7 days, 1, 0, abc) on the live bot                                                                                        |
+| 6.6 | [-]    | Speed (after Phase 4): time-until-feedback metric, why one IR send takes ~570 ms, fewer Telegram round trips                                                                                       |
 
 ## Phase 4 -- LLM assistant (planned 2026-10-13)
 
@@ -110,10 +112,10 @@ Design: PLAN.md "Phase 4 decisions". Ships in 3 waves, each after a reviewer and
 | 4.9  | [x]    | Holidays tool (MOM list, eves, long weekends), PH marks on dates and schedule cards; WAVE 3 ship                          |
 | 4.10 | [x]    | Tests throughout (fake LLM server, broken replies, no IR), README, reviewer per task; 914 pass at 202b35e                 |
 | 4.11 | [x]    | Live-test fixes: answer + card for mixed asks, already-paused refused, no ids, fresh state, 2 new schedules per card      |
-| 4.12 | [u]    | Live-test fixes (202b35e): list before change, said-time guard, 'which aircon?' asked in code, plain cards; user re-test  |
+| 4.12 | [x]    | Live-test fixes (202b35e): list before change, said-time guard, 'which aircon?' asked in code, plain cards; user re-test  |
 | 4.13 | [x]    | Security leftovers (202b35e): ADMIN_IDS (empty = all equal), private chats only, notices/Undo per recipient, NEA prune    |
-| 4.14 | [u]    | Notice buttons follow state: Pause<->Resume, Skip next<->Don't skip, 'Now:' line, old notices redraw; same on /schedule   |
-| 4.15 | [u]    | Timer [+30m] (rev-checked, clash -> preview) + [Cancel timer] on the saved timer, its card and chat done cards            |
+| 4.14 | [x]    | Notice buttons follow state: Pause<->Resume, Skip next<->Don't skip, 'Now:' line, old notices redraw; same on /schedule   |
+| 4.15 | [x]    | Timer [+30m] (rev-checked, clash -> preview) + [Cancel timer] on the saved timer, its card and chat done cards            |
 
 ## Phase 8 -- Presence (planned 2026-10-20/23)
 
@@ -179,8 +181,8 @@ the real-TV test.
 |---|--------|-------------------------------------------------------------------------------------------------|
 | 3 | [x]    | AC state engine (done 2026-10-09, see Phase 3 table above)                                      |
 | 2 | [x]    | Scheduling (shipped 2026-10-12, see Phase 2 table above)                                        |
-| 6 | [~]    | Telemetry: shipped 3347df5; 6.5 waits for the user's /stats check; 6.6 speed still to build     |
-| 4 | [x]    | LLM: shipped in 3 waves (see Phase 4 table above); 4.12, 4.14, 4.15 wait for the user's re-test |
+| 6 | [x]    | Telemetry: shipped 3347df5; 6.6 speed dropped by the user 2026-11-22                            |
+| 4 | [x]    | LLM: shipped in 3 waves (see Phase 4 table above)                                               |
 | 7 | [ ]    | Weekly report + hours-run + kWh/SGD; habit nudges ('turn it on?', live); daily brief (opt-in)   |
 | 5 | [-]    | Dropped 2026-10-20 by the user: run-time nudges and pre-schedule heads-ups (too noisy)          |
 | 8 | [x]    | Presence: shipped 2026-10-26 (see Phase 8 table above)                                          |
