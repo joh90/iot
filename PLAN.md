@@ -6,22 +6,22 @@ bot on the Pi keeps running untouched until the branch is proven.
 
 ## Decisions
 
-| Topic         | Decision                                                                                                                                             |
-|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Host          | Bot runs on the Raspberry Pi 24/7. LLM stays on the Fedora PC                                                                                        |
-| Pi -> LLM     | LLM_URL (default 127.0.0.1:8001); the link from the Pi to the LLM machine is set up outside the repo                                                 |
-| LLM backend   | Local llama-server qwen36-35b-a3b + deterministic fast path                                                                                          |
-| LLM build     | NOT YET. Needs a deeper planning session first (see "LLM: open planning items")                                                                      |
-| Approach      | Restructure on PTB 22 (async), keep device/room/IR model + IR data. Minimal bug-fixing                                                               |
-| Storage       | NO SQLite. JSON state files (atomic tmp+rename, saved on every change) + JSONL logs (monthly)                                                        |
-| Roles         | None (B4 skipped). All approved users are equal                                                                                                      |
-| Python        | uv-managed Python 3.13 on the Pi (system Python is likely 3.6; PTB 22 needs >= 3.10)                                                                 |
-| Hardware      | Two rooms (office, bedroom): RM mini 3 (RMMINI) + Mitsubishi Electric fn18ve                                                                         |
-| TTL prompts   | Run-time nudge + pre-schedule heads-up + (later, with LLM) confirm-every-LLM-action expiry                                                           |
-| Tracking      | Numbered native tasks, reviewer subagent after each task                                                                                             |
-| Users         | A few household users. Messages attribute actions ("X set bedroom to 24C")                                                                           |
-| First run     | 2026-10-09 02:02 run builds Phase 1 ONLY, then stops for user test                                                                                   |
-| Service layer | All surfaces (slash, buttons, scheduler, later LLM) call one typed service API. Results carry structured warnings/conflicts; never silently resolved |
+| Topic         | Decision                                                                                                                                                                                                                  |
+|---------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Host          | Bot runs on the Raspberry Pi 24/7. LLM stays on the Fedora PC                                                                                                                                                             |
+| Pi -> LLM     | LLM_URL (default 127.0.0.1:8001); the link from the Pi to the LLM machine is set up outside the repo                                                                                                                      |
+| LLM backend   | Local llama-server (whatever is loaded; the bot logs the model per turn) + deterministic fast path. Qwen3.6-35B-A3B until 2026-11-21, Inkling-2-Mini from 2026-11-22 (eval: no harm, better card discipline; TASKS 10.15) |
+| LLM build     | Built in Phase 4 (2026-10-13 onward, 3 waves), extended in Phases 9 and 10                                                                                                                                                |
+| Approach      | Restructure on PTB 22 (async), keep device/room/IR model + IR data. Minimal bug-fixing                                                                                                                                    |
+| Storage       | NO SQLite. JSON state files (atomic tmp+rename, saved on every change) + JSONL logs (monthly)                                                                                                                             |
+| Roles         | None (B4 skipped). All approved users are equal                                                                                                                                                                           |
+| Python        | uv-managed Python 3.13 on the Pi (system Python is likely 3.6; PTB 22 needs >= 3.10)                                                                                                                                      |
+| Hardware      | Two rooms (office, bedroom): RM mini 3 (RMMINI) + Mitsubishi Electric fn18ve                                                                                                                                              |
+| TTL prompts   | Run-time nudge and pre-schedule heads-up dropped with Phase 5 (2026-10-20); LLM confirm cards expire after 5 minutes                                                                                                      |
+| Tracking      | Numbered tasks in TASKS.md, reviewer subagent after each task                                                                                                                                                             |
+| Users         | A few household users. Messages attribute actions ("X set bedroom to 24C")                                                                                                                                                |
+| First run     | 2026-10-09 02:02 run builds Phase 1 ONLY, then stops for user test                                                                                                                                                        |
+| Service layer | All surfaces (slash, buttons, scheduler, later LLM) call one typed service API. Results carry structured warnings/conflicts; never silently resolved                                                                      |
 
 ## Bug triage (from code review + Fable review)
 
@@ -69,8 +69,10 @@ schedules rely on them (2026-10-10).
 | 6     | Telemetry: `turns` JSONL (user, surface, raw, intent, outcome, parse/ir/total ms), owner `/stats` p50/p95                                                                                                                                                                                                                                                       |
 | 7     | Weekly recommendations from device_events (plain stats), hours-run + kWh/SGD (SP tariff 0.2972/kWh)                                                                                                                                                                                                                                                             |
 | 4     | LLM layer -- after deeper planning                                                                                                                                                                                                                                                                                                                              |
+| 9     | Fixes from live use (2026-11-17): prompt and claim guard, no-card notes, timer dates; shipped 4069dcd                                                                                                                                                                                                                                                           |
+| 10    | Generated IR (RC6 encoder, codesets) + one chat tool for every device; bedroom Philips TV with guarded power toggle; shipped 5be2697. Decisions kept with the private plan                                                                                                                                                                                      |
 | 8     | Presence (reopened 2026-10-20): phone on home Wi-Fi (TCP probe, no extra caps) -> arrival + departure offers; `/phone` pairing; UX not designed yet                                                                                                                                                                                                             |
-| --    | Deferred ideas: scenes, `/learn` via Telegram, voice notes (weather done in 4.8, presence is Phase 8)                                                                                                                                                                                                                                                           |
+| --    | Deferred ideas: `/learn` via Telegram, voice notes, Philips volume / input / mute keys, generated codesets for the learned Panasonic and LG TVs (scenes became recipes in 4.6, weather is 4.8, presence is Phase 8)                                                                                                                                             |
 
 ## Phase 6 decisions (2026-10-12)
 
@@ -290,7 +292,7 @@ Design changes from the spike:
   prompt forbids stating data a tool did not return.
 - Thinking stays off (same answers, 3-4x slower).
 
-## Phase 8 decisions: presence (2026-10-20/23, UX agreed; not built)
+## Phase 8 decisions: presence (2026-10-20/23; shipped 2026-10-26)
 
 | Topic         | Decision                                                                                                                     |
 |---------------|------------------------------------------------------------------------------------------------------------------------------|
@@ -310,7 +312,7 @@ Design changes from the spike:
 | First run     | No 24h test and offers on from the start (user's choice, 2026-10-23); tune from the presence log                             |
 | Open          | Arrival sound (default audible); per-person arrival/departure toggles live in /phone (default on)                            |
 
-## Pending before build
+## Pending before build (all resolved 2026-10-09)
 
 - Pi facts (user to paste): `uname -m; cat /etc/os-release; python3 --version; ldd --version | head -1; df -h /; ps aux | grep main.py`
 - Branch name + whether to push: DECIDED 2026-10-09 -- push the `v2` branch (no merge) at deploy step D4

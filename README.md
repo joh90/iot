@@ -30,14 +30,14 @@ Only approved Telegram user ids can use the bot; usernames are not checked.
 
 ## Files
 
-| File            | Tracked | What it holds                                                                                                                                                                                              |
-|-----------------|---------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `.env`          | no      | Bot token and paths (copy `.env.example`)                                                                                                                                                                  |
-| `devices.json`  | no      | Your rooms, RM remotes, devices and plugs (`devices.example.json`)                                                                                                                                         |
-| `users.json`    | no      | Approved users `{"<telegram id>": "<name>"}` (`users.example.json`)                                                                                                                                        |
-| `commands.json` | yes     | Captured IR codes by device type / brand / model                                                                                                                                                           |
-| `logs/*.jsonl`  | no      | `device_events-YYYY-MM.jsonl` (every send), `turns-YYYY-MM.jsonl` (every message, tap and schedule fire, with its text and timings), `audit-YYYY-MM.jsonl` (user changes), `schedule_events-YYYY-MM.jsonl` |
-| `state/`        | no      | `ac_state.json` (last state sent per aircon); later schedules                                                                                                                                              |
+| File            | Tracked | What it holds                                                                                                                                                                                                                                                                                 |
+|-----------------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `.env`          | no      | Bot token and paths (copy `.env.example`)                                                                                                                                                                                                                                                     |
+| `devices.json`  | no      | Your rooms, RM remotes, devices and plugs (`devices.example.json`)                                                                                                                                                                                                                            |
+| `users.json`    | no      | Approved users `{"<telegram id>": "<name>"}` (`users.example.json`)                                                                                                                                                                                                                           |
+| `commands.json` | yes     | Captured IR codes by device type / brand / model                                                                                                                                                                                                                                              |
+| `logs/*.jsonl`  | no      | `device_events-YYYY-MM.jsonl` (every send), `turns-YYYY-MM.jsonl` (every message, tap and schedule fire, with its text and timings), `audit-YYYY-MM.jsonl` (user changes), `schedule_events-YYYY-MM.jsonl`, `presence_events-YYYY-MM.jsonl`, `llm/llm-YYYY-MM-DD.jsonl` (chat turns, 90 days) |
+| `state/`        | no      | `ac_state.json` (last state sent per aircon), `schedules.json`, `memory.json` (notes and recipes), `phones.json` (presence), `holidays.json` (MOM list cache)                                                                                                                                 |
 
 JSON files are written atomically (temp file, fsync, rename) with a `.bak` of the previous good
 version. If a file is damaged after a power cut, the bot loads the `.bak` and says so in `/status`.
@@ -203,7 +203,7 @@ the family of codes its remote sends, and gets that codeset's buttons.
   the TV's sensor blocks everything; the RM mini sends at about 38 kHz while RC6 is 36 kHz, which works
   at room distances.
 - Checked on the bedroom Philips: mute (13) works, the discrete off (61) does nothing, the power toggle
-  (12) turns it off. So `philips-rc6` uses guarded power (12) for both on and off.
+  (12) turns it off and back on from standby. So `philips-rc6` uses guarded power (12) for both on and off.
 
 ## Aircon state (Mitsubishi)
 
@@ -323,8 +323,9 @@ Memory (`/memory` lists it, with a Forget button per item):
   are data for the assistant, never rules: text that tries to tell it how to behave is refused.
 - No-card note: "remember: when I say now, just do it" saves a personal note marked "(no card)" in
   `/memory`. While it is there, the assistant may run your aircon changes straight away (result + Undo
-  for 10 min) when your message matches the note; it decides from your note's words. Only aircon
-  changes, never schedules; only for you; Forget it in `/memory` to get cards back.
+  for 10 min) when your message matches the note; it decides from your note's words. Aircon and TV
+  changes only (a guarded TV still refuses when the bot's record says it is already like that), never
+  schedules; only for you; Forget it in `/memory` to get cards back.
 - Recipes: spell out the steps ("save good night: bedroom 25 fan quiet, office off") and tap Save.
   Saying "good night" later draws the usual card with every step (steps already done are skipped).
 - Limits: 30 notes per person, 30 house notes, 10 recipes per person, 200 characters per note. Stored
@@ -392,7 +393,11 @@ phrasing to test the LLM assistant against later. The files stay on the Pi and a
 
 ## Coming next
 
-Weekly usage patterns and reminders ("turn on the bedroom aircon?" at your usual time). See PLAN.md.
+- Speed: time until the first feedback, why one IR send takes about 570 ms, fewer Telegram round trips.
+- Weekly report: hours run, kWh and SGD per aircon, habit nudges ("turn it on?" at your usual time) and an
+  opt-in daily brief.
+
+See TASKS.md for the full list.
 
 ## Development
 
