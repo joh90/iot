@@ -280,8 +280,9 @@ Rules worth knowing:
 
 ## Chat assistant
 
-Approved users can type to the bot in a private chat. A local model on the PC (whatever llama-server
-has loaded, thinking off) reads the message and picks tools; code does everything else.
+Approved users can type to the bot in a private chat. A local model on the PC (whatever the server on
+`LLM_URL` has loaded, thinking kept short with `reasoning_effort` "low") reads the message and picks
+tools; code does everything else.
 
 - It handles the managed aircons, TVs with discrete or guarded power, and their schedules: change settings
   ("a bit cooler" = 1C below what the bot last sent), TV on / off, timers, repeating schedules, edit /

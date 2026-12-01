@@ -5,7 +5,9 @@ default 1) so the owner's own use of slot 0 is never queued behind the bot, and 
 prompt cache for the bot's long system prompt stays warm. If that slot is busy the turn
 fails fast instead of queueing (PLAN "Phase 4 decisions": busy -> fail in 2 s).
 
-Thinking is off: same tool choices in the 4.0 spike, 3-4x faster.
+Thinking is kept short: enable_thinking false (Qwen templates) and reasoning_effort "low" (servers and models
+that ignore the template flag, e.g. Inkling on Basalt; 2026-12-01 eval: the server default ran orders
+without a card, "low" never did). Servers that do not know the field ignore it.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import httpx
 
 PROBE_TIMEOUT_S = 2.0
 TEMPERATURE = 0.0
+REASONING_EFFORT = "low"
 MAX_TOKENS = 800                 # bot replies: p99 ~370 tokens (2026-10); a cap only for runaways
 THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 
@@ -119,6 +122,7 @@ class LlmClient:
             "messages": list(messages),     # a snapshot: the loop keeps appending to its list
             "temperature": TEMPERATURE, "max_tokens": MAX_TOKENS,
             "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": False},
+            "reasoning_effort": REASONING_EFFORT,
         }
         if tools:
             body["tools"] = tools
