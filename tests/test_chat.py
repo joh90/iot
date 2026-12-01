@@ -50,8 +50,8 @@ async def test_prompt_is_stable_and_the_new_message_says_who_and_when():
     assert first[0]["content"].startswith(asst.RULES) and "- bed_ac: aircon in room 'bedroom'" in first[0]["content"]
     week = ("Sat 2027-01-16, Sun 2027-01-17, Mon 2027-01-18, Tue 2027-01-19, Wed 2027-01-20, Thu 2027-01-21, "
             "Fri 2027-01-22")
-    assert first[-1]["content"] == f"[From Alice, today Fri 2027-01-15 16:00; next days: {week}]\nhello"
-    assert second[-1]["content"] == f"[From Bob, today Fri 2027-01-15 17:00; next days: {week}]\nhey"
+    assert first[-1]["content"] == f"[From Alice, today Fri 2027-01-15 16:00; next days: {week}]\nMessage: hello"
+    assert second[-1]["content"] == f"[From Bob, today Fri 2027-01-15 17:00; next days: {week}]\nMessage: hey"
     assert srv.requests[0]["tools"][0]["function"]["name"] == "get_home_state"
 
 
@@ -61,7 +61,8 @@ async def test_context_keeps_last_six_and_resets_when_idle():
     for i in range(4):
         await a.handle(ALICE, f"q{i}")
     def sent(i):
-        return [asst.HHMM_RE.sub("", m["content"].split("\n")[-1]) for m in srv.requests[i]["messages"][1:]]
+        return [asst.HHMM_RE.sub("", m["content"].split("\n")[-1]).removeprefix("Message: ")
+                for m in srv.requests[i]["messages"][1:]]
 
     assert sent(3) == ["q0", "a0", "q1", "a1", "q2", "a2", "q3"]
     assert srv.requests[3]["messages"][1]["content"] == "[16:00] q0"  # history: the text and when, no stamp

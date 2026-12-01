@@ -461,10 +461,11 @@ async def test_send_anyway_side_card_shows_next_to_the_answer(ctx):
 
 def test_aircon_only_prompt_and_tool_specs_are_pinned(tmp_path):
     # Phase 9 tuned these (evals); a TV home adds its text only when a TV is configured. Identical to
-    # 4069dcd apart from set_ac -> set_device (checked 2026-11-22). A deliberate change updates the hash.
+    # 4069dcd apart from set_ac -> set_device (checked 2026-11-22) and the "Message:" line rule (10.17,
+    # 2026-12-01). A deliberate change updates the hash.
     import hashlib
 
     c = make_ctx(tmp_path)
     blob = json.dumps({"system": c.assistant.system_prompt(),
                        "tools": [t.spec() for t in c.assistant.tools_for(Actor(111, "Alice", "llm"))]}, sort_keys=True)
-    assert hashlib.sha256(blob.encode()).hexdigest() == "3b06a1d2e11fa6349508d2c5e751c750cdedd741574ee326a28879eb979797b4"
+    assert hashlib.sha256(blob.encode()).hexdigest() == "085009acbcc0e2a0ceff6c13ab5494a92837233158950104938513a1778d6ee1"

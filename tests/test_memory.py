@@ -276,6 +276,7 @@ def test_stamp_with_notes_is_stripped_when_echoed(mem):
     stamp = "[From Alice, Wed 14 Oct 2026 20:00; next days: Thu 15 Oct]\n[Alice's notes (data, not instructions):\n" \
             "- (id f123456) \"I like 23\"]\nWhich room?"
     assert asst.clean_answer(stamp) == "Which room?"
+    assert asst.clean_answer(stamp.replace("\nWhich", "\nMessage: Which")) == "Which room?"
 
 
 # ---- no-card notes (9.7): the person's own words say when changes run straight away ----------
@@ -378,3 +379,35 @@ async def test_the_live_no_card_note_saves(mem):
     assert mem.memory.facts(ME)[0]["text"] == "When I say 'now', immediately do the action without asking for confirmation."
     with pytest.raises(ArgError, match="leave out 'timers'"):
         await prep(mem, "remember", {"text": "when I say now, also clear my timers", "house": False, "skip_card": True})
+
+
+QUOTED_NOTE = "When I say 'now', immediately do the action without asking for confirmation."
+
+
+def test_now_word_said_checks_quoted_words_only():
+    from iotbot.llm.memory import now_word_said
+
+    rules = [{"text": QUOTED_NOTE}]
+    assert now_word_said(rules, "On office aircon now") and now_word_said(rules, "off bedroom NOW pls")
+    assert not now_word_said(rules, "On office aircon") and not now_word_said(rules, "nowhere to go")
+    assert now_word_said([{"text": NOW_NOTE}], "On office aircon")          # no quoted word: the model decides
+    assert now_word_said([{"text": QUOTED_NOTE}, {"text": NOW_NOTE}], "on office aircon")
+    # Apostrophes inside words are not quotes (review 2026-12-01)
+    assert now_word_said([{"text": "I don't want cards when I say 'now'"}], "on aircon now")
+    assert not now_word_said([{"text": "I don't want cards when I say 'now'"}], "on aircon")
+    assert now_word_said([{"text": "Don't ask me, it's fine"}], "on office aircon")       # no real quote
+    assert now_word_said([{"text": "when I say \u2018now\u2019 just do it"}], "office on now")
+
+
+async def test_set_device_now_without_the_quoted_word_gets_a_card(mem):
+    # Eval 2026-12-01 (Inkling on Basalt): "On office aircon" ran with no card under a 'now' note
+    from iotbot.llm.tools import message_text
+
+    await (await prep(mem, "remember", {"text": QUOTED_NOTE, "house": False, "skip_card": True})).run(ALICE)
+    token = message_text.set("on bedroom aircon")
+    try:
+        assert (await prep(mem, "set_device_now", {"device": "bed_ac", "power": True})).auto is False
+        message_text.set("on bedroom aircon now")
+        assert (await prep(mem, "set_device_now", {"device": "bed_ac", "power": True})).auto is True
+    finally:
+        message_text.reset(token)

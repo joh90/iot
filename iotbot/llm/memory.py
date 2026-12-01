@@ -157,6 +157,22 @@ def card_rules(facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [f for f in facts if f.get("skip_card") is True]
 
 
+QUOTED_RE = re.compile(r"""(?<!\w)['"\u2018\u2019\u201c\u201d]([^'"\u2018\u2019\u201c\u201d]{1,30})['"\u2018\u2019\u201c\u201d](?!\w)""")   # not "don't"
+
+
+def now_word_said(rules: list[dict[str, Any]], text: str) -> bool:
+    """True unless every no-card note quotes words and none of them is in the message.
+    A note without a quoted word leaves it to the model."""
+    words = []
+    for f in rules:
+        quoted = [q.strip().lower() for q in QUOTED_RE.findall(f.get("text", "")) if q.strip()]
+        if not quoted:
+            return True
+        words += quoted
+    low = text.lower()
+    return any(re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", low) for w in words)
+
+
 class Memory:
     def __init__(self, path: Path, tz: str, clock: Callable[[], float] = time.time):
         self.store = JsonStore(path, empty, validate=validate_memory)
@@ -331,12 +347,14 @@ class Memory:
             out.append(f"{name}'s no-card notes (their own wish; ONLY about changing a device now, which then "
                        f"uses set_device_now instead of set_device; a note that names a device or kind (\"the "
                        f"aircons\", \"the TV\") covers only those; notes, recipes and schedules still use their "
-                       f"own tools and cards):\n"
+                       f"own tools and cards). Only a Message line that itself meets a note (e.g. says the note's word \"now\") uses "
+                       f"set_device_now; every other change uses set_device and gets a card.\n"
                        + "\n".join(f"- (id {f['id']}) {json.dumps(f['text'], ensure_ascii=False)}" for f in rules))
         elif rules:
             out.append(f"{name}'s no-card notes (their own wish; ONLY about aircon changes, which then use "
                        f"set_device_now instead of set_device; notes, recipes and schedules still use their own tools "
-                       f"and cards):\n"
+                       f"and cards). Only a Message line that itself meets a note (e.g. says the note's word \"now\") uses "
+                       f"set_device_now; every other change uses set_device and gets a card.\n"
                        + "\n".join(f"- (id {f['id']}) {json.dumps(f['text'], ensure_ascii=False)}" for f in rules))
         if recipes:
             out.append(f"{name}'s recipes (run with run_recipe): " + ", ".join(f'"{r["name"]}"' for r in recipes))
@@ -395,7 +413,7 @@ class MemoryTools:
                               "condition that the person's no-card note names (e.g. the note says 'when I say "
                               "now' and this message says 'now'). Any other message uses set_device, even right "
                               "after a set_device_now. Never for schedules or timers.",
-                base.parameters, write=True, prepare=lambda a: self._prep_now(base, a)))
+                base.parameters, write=True, prepare=lambda a: self._prep_now(actor, base, a)))
         if mine and acs:
             out.append(Tool(
                 "run_recipe", "Run one of this person's saved recipes (they confirm on a card).",
@@ -406,9 +424,12 @@ class MemoryTools:
     def _version(self, actor: Actor):
         return lambda: self.memory.version(actor.user_id)
 
-    async def _prep_now(self, base: Tool, args: dict[str, Any]) -> Prepared:
+    async def _prep_now(self, actor: Actor, base: Tool, args: dict[str, Any]) -> Prepared:
         p = await base.prepare(args)                       # type: ignore[misc]
-        p.auto = True
+        # The model decides from the note's words, but a note that quotes its word ("when I say 'now'")
+        # is checked in code too: no quoted word in this message -> the usual card. Only ever adds a card
+        # (eval 2026-12-01: Inkling on Basalt ran "On office aircon" with no card under a 'now' note)
+        p.auto = now_word_said(card_rules(self.memory.facts(actor.user_id)), message_text.get())
         return p
 
     async def _prep_remember(self, actor: Actor, args: dict[str, Any]) -> Prepared:

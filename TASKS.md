@@ -174,6 +174,8 @@ the real-TV test.
 | 10.13 | [x]    | Shipped 5be2697 2026-11-22: rollback tag, devices.json backup, bedroom-tv added; user tested chat + keys |
 | 10.14 | [x]    | Guarded power: on/off both send toggle 12; refused if the bot's own last send (12h) says so; Send anyway |
 | 10.15 | [x]    | Model swap eval (2026-11-22): Inkling-2-Mini vs Qwen3.6-35B-A3B: 93/93 and 148/153, 0 harm, rerun same   |
+| 10.16 | [x]    | Basalt server (2026-12-01): reasoning_effort low sent per request; no more orders without a card         |
+| 10.17 | [x]    | Prompt tune for Basalt: 'Message:' line, temperature = aircon, no-card word in code; 90/93, 147/153      |
 
 ## Later phases (coarse; split into numbered subtasks when started)
 
