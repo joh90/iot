@@ -498,3 +498,30 @@ async def test_remember_answered_without_saving_is_a_claim():
     assert (await a.handle(ALICE, "Remember bedroom is bedroom aircon")).kind == "answer"
     a, _ = make_assistant([completion("Got it.")])
     assert (await a.handle(ALICE, "what do you remember about me?")).kind == "answer"
+
+
+def test_tool_names_never_reach_the_person():
+    # Live 2026-12-01 / 12-03: the model's reasoning ("so I'll use set_device") showed on cards
+    tools = frozenset({"get_home_state", "set_device_now", "list_schedules"})
+    assert asst.clean_answer("The office aircon is off. I checked with get_home_state.", tools) == \
+        "The office aircon is off."
+    assert asst.clean_answer("I'll use set_device_now.", tools) == ""
+    assert asst.clean_answer("Two:\n- Office: off\n- I called list_schedules\n\n- Bed: on", tools) == \
+        "Two:\n- Office: off\n\n- Bed: on"
+    assert asst.clean_answer("The bedroom-aircon is on.", tools) == "The bedroom-aircon is on."   # ids use hyphens
+    # a field name is not a tool: the sentence stays, readable (review 2026-12-03)
+    assert asst.clean_answer("The office has been on_since 14:00.", tools) == "The office has been on since 14:00."
+
+
+async def test_a_card_note_never_names_a_tool_or_reasons_about_the_message():
+    from tests.test_llm import SET_AC
+    for said, kept in (('The message doesn\'t say "now", so I\'ll use set_device.', ""),
+                       ('The word "now" is not present, so this is a schedule/timer, not a set_device_now.', ""),
+                       ('No - it doesn\'t contain "now".', ""),
+                       ("There is no timer at 10:41. I used set_device for the office.", "There is no timer at 10:41.")):
+        for text in ("Set office off", "off the office, is bed time paused?"):      # plain and mixed
+            a, _ = make_assistant([completion(said,
+                                              [call("set_device", {"device": "office-aircon", "power": False})])])
+            a.add_tools(lambda actor: [SET_AC])
+            o = await a.handle(ALICE, text)
+            assert (o.kind, o.text) == ("actions", kept), (said, text)

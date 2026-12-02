@@ -305,14 +305,31 @@ READ_NOT_KEPT = json.dumps({"result": "not kept; call the tool again for current
 FAILED_CLAIMS = ("fake_card", "promise")
 
 
-def clean_answer(text: str) -> str:
-    """The model sometimes echoes our [From ...] stamp or writes markdown; Telegram shows it raw."""
+def clean_answer(text: str, tools: frozenset[str] = frozenset()) -> str:
+    """The model sometimes echoes our [From ...] stamp, writes markdown or names its tools (`tools`:
+    their names) or fields (on_since); Telegram shows it raw."""
     text = STAMP_RE.sub("", text.strip())
     text = re.sub(r"(?m)^Message:[ \t]*", "", text)          # an echoed "Message:" line label
     text = ID_RE.sub(lambda m: " " if m.group(0)[:1].isspace() and not m.group(0).strip().startswith("(") else "",
                      text)
     text = text.replace("**", "").replace("__", "")
+    lines = text.split("\n")         # a line left empty by it goes; blank lines that were there stay
+    text = "\n".join(k for k, line in zip((_drop_tool_talk(x, tools) for x in lines), lines, strict=True)
+                     if k.strip() or not line.strip())
+    text = lp.TOOL_TALK_RE.sub(lambda m: m.group(0).replace("_", " "), text)     # a field name: on_since
     return re.sub(r"(?m)^[ \t]*[*-][ \t]+", "- ", text).strip()
+
+
+def _drop_tool_talk(line: str, tools: frozenset[str]) -> str:
+    """One line without its sentences that name a tool ("I'll use set_device"); other lines and
+    the list layout stay."""
+    def named(s: str) -> bool:
+        return any(m.group(0).lower() in tools for m in lp.TOOL_TALK_RE.finditer(s))
+
+    if not named(line):
+        return line
+    kept = " ".join(s for s in lp.SENTENCE_RE.split(line.strip()) if not named(s))
+    return line[:len(line) - len(line.lstrip())] + kept if kept else ""
 
 
 @dataclass(slots=True)
@@ -545,7 +562,7 @@ class Assistant:
         finally:
             self.in_flight.discard(uid)
         if turn.kind == "answer":
-            turn.text = clean_answer(turn.text)
+            turn.text = clean_answer(turn.text, frozenset(t.name for t in self.tools_for(actor)))
             if not turn.text:
                 turn.kind, turn.error = "failed", "empty"
             else:

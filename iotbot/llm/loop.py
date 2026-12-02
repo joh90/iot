@@ -68,6 +68,13 @@ _WORD = r"(?!(is|was|are|were|be|been|being|still|already|stays|remains)\b)[\w-]
 SHORT_CLAIM_RE = re.compile(
     rf"((ok|okay|done|sure)[,.!]?\s+)?(the |both )?({_WORD}\s+){{0,2}}?{_WORD}:?\s+(now\s+)?"
     r"(set to \d+\s*(°\s*c|c)?( fan \w+)?|turned (on|off)|switched (on|off))\s*[.!]?", re.IGNORECASE)
+# The model talking about its own tools ("so I'll use set_device"): people never write snake_case,
+# so a sentence with such a word is dropped from what they see (live 2026-12-01 and 12-03, on a card)
+TOOL_TALK_RE = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b", re.IGNORECASE)
+# The model reasoning about the message instead of answering it ('The message doesn't say "now"')
+MESSAGE_TALK_RE = re.compile(r"\bthe (message|word|request)\b|"
+                             r"\b(say|says|said|contain|contains|mention|mentions|include|includes)\W+now\b",
+                             re.IGNORECASE)
 # A sentence above a card must not read as a result ("Done!", "I have added ...") or be about
 # the card itself ("ready for you to confirm"): such sentences are dropped from the note
 NOTE_DROP_RE = re.compile(
@@ -529,7 +536,8 @@ def _note(text: str | None, subjects: set[str] = frozenset(), tools_ran: bool = 
         return bool(STATE_RE.search(s)) and bool(subjects & set(re.findall(r"[a-z0-9]+", s.lower())))
 
     keep = [s for s in SENTENCE_RE.split(text)
-            if not (claims(s, tools_ran) or NOTE_DROP_RE.search(s.strip()) or about_card(s))]
+            if not (claims(s, tools_ran) or NOTE_DROP_RE.search(s.strip()) or about_card(s)
+                    or TOOL_TALK_RE.search(s) or MESSAGE_TALK_RE.search(s))]
     text = " ".join(s.strip() for s in keep).strip()
     return text if len(text) <= MAX_NOTE_CHARS else text[:MAX_NOTE_CHARS].rsplit(" ", 1)[0] + "..."
 
