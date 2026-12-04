@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -44,6 +44,14 @@ class Settings:
     presence: bool = True
     # The home Wi-Fi to look for phones on, e.g. 192.168.1.0/24; empty = the Pi's own /24
     presence_subnet: str = ""
+    # Phase 11 /rain: radar recorder and rain card (off: /rain says so, nothing recorded)
+    rain: bool = True
+    # Centre of the 5 km home ring; None = the OUTSIDE_AREA centre. Never sent as coordinates (the
+    # map's ring shows the area, in private chats only)
+    home_latlon: tuple[float, float] | None = field(default=None, repr=False)
+    rain_radius_km: float = 5.0
+    # Optional free data.gov.sg API key: a higher rate limit (sent as x-api-key, never logged)
+    datagov_api_key: str = field(default="", repr=False)
 
 
 def _path(env: dict[str, str], key: str, default: str, base: Path) -> Path:
@@ -134,6 +142,29 @@ def load_settings(env_file: str | os.PathLike | None = ".env",
             raise ConfigError("PRESENCE_SUBNET must be a private IPv4 network from /22 to /30")
         presence_subnet = str(net)
 
+    rain_raw = (environ.get("RAIN") or "on").strip().lower()
+    if rain_raw not in ("on", "off"):
+        raise ConfigError(f"RAIN must be 'on' or 'off', got '{rain_raw}'")
+    home_latlon = None
+    home_raw = (environ.get("HOME_LATLON") or "").strip()
+    if home_raw:
+        try:
+            lat, lon = (float(x) for x in home_raw.split(","))
+        except ValueError:
+            raise ConfigError("HOME_LATLON must be 'lat,lon', e.g. 1.30,103.90") from None
+        if not (1.15 <= lat <= 1.48 and 103.6 <= lon <= 104.1):
+            raise ConfigError("HOME_LATLON must be in Singapore (lat 1.15-1.48, lon 103.6-104.1)")
+        home_latlon = (lat, lon)
+    try:
+        rain_radius_km = float(environ.get("RAIN_RADIUS_KM") or 5)
+    except ValueError:
+        raise ConfigError("RAIN_RADIUS_KM must be a number of km") from None
+    if not 1 <= rain_radius_km <= 15:
+        raise ConfigError("RAIN_RADIUS_KM must be from 1 to 15")
+    datagov_api_key = (environ.get("DATAGOV_API_KEY") or "").strip()
+    if datagov_api_key and not all(c.isalnum() or c in "-_." for c in datagov_api_key):
+        raise ConfigError("DATAGOV_API_KEY has unexpected characters")
+
     tz = environ.get("TZ_NAME") or "Asia/Singapore"
     try:
         ZoneInfo(tz)
@@ -160,4 +191,8 @@ def load_settings(env_file: str | os.PathLike | None = ".env",
         admin_ids=admin_ids,
         presence=presence_raw == "on",
         presence_subnet=presence_subnet,
+        rain=rain_raw == "on",
+        home_latlon=home_latlon,
+        rain_radius_km=rain_radius_km,
+        datagov_api_key=datagov_api_key,
     )

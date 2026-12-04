@@ -1,4 +1,5 @@
-"""Read-only tools about the world outside the flat: weather and air (4.8), holidays (4.9).
+"""Read-only tools about the world outside the flat: weather and air (4.8), holidays (4.9),
+the rain card (11).
 
 Answers are lines worded in code (bands, advice, "as of" times); the model only relays
 them. Asked about outside only: never added to aircon replies (PLAN "Outside").
@@ -7,12 +8,15 @@ them. Asked about outside only: never added to aircon replies (PLAN "Outside").
 from __future__ import annotations
 
 from datetime import date, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from iotbot.llm.tools import ArgError, Tool
 from iotbot.outside.holidays import Holidays
 from iotbot.outside.weather import AREAS, PARTS, REGIONS, SUMMARY, Outside
 from iotbot.result import Actor
+
+if TYPE_CHECKING:
+    from iotbot.outside.rain import Rain  # numpy + Pillow: only imported when RAIN=on
 
 PART_HELP = ("now = temperature and rain now; forecast_2h; forecast_24h = today by period; outlook_4day; "
              "air = AQI, PSI, PM2.5 and NEA's advice; rain; lightning (10 km, last 30 min); uv; heat = heat "
@@ -41,6 +45,27 @@ class OutsideTools:
         out = await self.outside.report(args.get("area"), parts, args.get("region"))
         out["note"] = "Relay these lines; never add numbers, bands or advice they do not give."
         return out
+
+
+class RainTools:
+    """Phase 11: the rain card. The model only routes to it; the bot sends the map and every number."""
+
+    def __init__(self, rain: Rain):
+        self.rain = rain
+
+    def tools(self, actor: Actor) -> list[Tool]:
+        return [Tool(
+            "rain", "The rain card for home: radar map of the last hour plus a 30 min forecast, rain now, "
+                    "chance in the next 30 and 60 min, a 6 h outlook and laundry drying. Call it for any question "
+                    "about the weather, rain now or later, when rain stops, umbrellas or drying clothes. The card "
+                    "is sent only when you call this tool.",
+            {"type": "object", "properties": {}}, run=self._run)]
+
+    async def _run(self, args: dict[str, Any]) -> dict[str, Any]:
+        card = await self.rain.card()
+        return {"card": card.summary,
+                "note": "The person gets this card as a picture right after your reply. Do not repeat it; "
+                        "answer only what else they asked, or reply in a few words."}
 
 
 class HolidayTools:

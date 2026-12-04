@@ -109,6 +109,18 @@ Rules:
 
 
 # Added to the rules only when a TV is configured: an aircon-only home keeps the Phase 9 prompt
+# Must stay a verbatim slice of RULES (system_prompt swaps it for RAIN_RULE)
+OUTSIDE_RULE = """- Weather, rain, haze or air questions: call the outside tool and relay its lines with their
+  "as of" times; never guess. Do not bring up outside conditions unless asked.
+"""
+# Phase 11 (RAIN=on): weather, rain and laundry questions get the code-built rain card
+RAIN_RULE = """- Weather, rain or laundry questions ("how's the weather?", "is it raining?", "will it rain
+  later?", "when will it stop?", "can I dry clothes?"): call the rain tool every time; the rain
+  map goes out only when you call it, right after your reply. Do not repeat or guess its numbers;
+  only answer what else was asked.
+- Haze, air, temperature, UV or heat questions: call the outside tool and relay its lines with
+  their "as of" times; never guess. Do not bring up outside conditions unless asked.
+"""
 TV_RULES = """
 - The TVs listed below are yours to switch: short orders like "tv on", "off the tv", "television
   off" mean set_device with power true (on) or false (off) right away.
@@ -363,6 +375,7 @@ class Assistant:
         self.llm = llm
         self.replay = replay
         self.memory = memory
+        self.rain_card = False            # Phase 11: the rain tool is on (RAIN_RULE replaces OUTSIDE_RULE)
         self.day_label = day_label                   # "PH: Deepavali" for the dates in the stamp
         self.devices = devices                       # one prompt line per device the assistant may use
         self.aircons = aircons                       # (id, room) of each: for "which aircon?"
@@ -394,6 +407,8 @@ class Assistant:
                                                                      "right away") + TV_RULES)
         elif any("power toggle only" in d for d in lines):
             rules = RULES + TOGGLE_RULE
+        if self.rain_card:
+            rules = rules.replace(OUTSIDE_RULE, RAIN_RULE)
         return f"{rules}\n\nDevices:\n{devices}\n\nTime zone: {self.tz.key}." + (f"\n\n{house}" if house else "")
 
     def now(self) -> datetime:

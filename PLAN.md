@@ -71,6 +71,7 @@ schedules rely on them (2026-10-10).
 | 4     | LLM layer -- after deeper planning                                                                                                                                                                                                                                                                                                                              |
 | 9     | Fixes from live use (2026-11-17): prompt and claim guard, no-card notes, timer dates; shipped 4069dcd                                                                                                                                                                                                                                                           |
 | 10    | Generated IR (RC6 encoder, codesets) + one chat tool for every device; bedroom Philips TV with guarded power toggle; shipped 5be2697. Decisions kept with the private plan                                                                                                                                                                                      |
+| 11    | /rain: NEA radar GIF (last hour + 30 min forecast), calibrated chance at home, 6 h outlook, laundry drying score; see "Phase 11 decisions"                                                                                                                                                                                                                      |
 | 8     | Presence (reopened 2026-10-20): phone on home Wi-Fi (TCP probe, no extra caps) -> arrival + departure offers; `/phone` pairing; UX not designed yet                                                                                                                                                                                                             |
 | --    | Deferred ideas: `/learn` via Telegram, voice notes, Philips volume / input / mute keys, generated codesets for the learned Panasonic and LG TVs (scenes became recipes in 4.6, weather is 4.8, presence is Phase 8)                                                                                                                                             |
 
@@ -311,6 +312,23 @@ Design changes from the spike:
 | History       | Arrive/leave events logged on the Pi for #7 patterns; each person sees only their own; deletable per person                  |
 | First run     | No 24h test and offers on from the start (user's choice, 2026-10-23); tune from the presence log                             |
 | Open          | Arrival sound (default audible); per-person arrival/departure toggles live in /phone (default on)                            |
+
+## Phase 11 decisions: /rain (2026-12-05)
+
+| Topic    | Decision                                                                                                          |
+|----------|-------------------------------------------------------------------------------------------------------------------|
+| Ask      | `/rain`, and any weather, rain or laundry question in chat (the model only routes; the card replaces its words)   |
+| Card     | One GIF: island radar, last hour + 30 min forecast (hatched, rough), 5 km home ring, 6 h strip; caption from code |
+| Source   | data.gov.sg radar API (Open Data Licence). Never weather.gov.sg (ToU 6.2 forbids automated copying)               |
+| Base map | Our own from OpenStreetMap coastlines (ODbL), built once on the PC (tools/make_basemap.py)                        |
+| Home     | OUTSIDE_AREA centre; HOME_LATLON overrides; never sent anywhere                                                   |
+| Rain     | Radar level 8+ over 2% of the ring (gauge check: lighter echo is mostly drizzle the gauges miss)                  |
+| Nowcast  | One motion vector (FFT), slide forward, 25 members; logistic calibration from the backtest; Pi refits monthly     |
+| Outlook  | 6 h hourly: max of Open-Meteo (fixed SG point), NEA 2 h / 24 h text, radar; rough until calibrated                |
+| Laundry  | Exposed window poles: evaporation from T, RH, wind, sun; rain >= 50% vetoes; window + bring-in-by                 |
+| Storage  | Frame every 5 min, state/radar day folders -> zips, 30 days; summary per frame in logs/radar                      |
+| Who      | All approved users. Proactive rain alerts: later                                                                  |
+| Runs on  | The Pi only (numpy + Pillow from piwheels); works with the PC off                                                 |
 
 ## Pending before build (all resolved 2026-10-09)
 

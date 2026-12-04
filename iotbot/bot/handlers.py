@@ -159,6 +159,8 @@ async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     if ctx.presence is not None:
         home, paired = ctx.presence.counts()
         lines.append(f"Home: {home} of {paired} phones" if paired else "Home: no phones set up (/phone)")
+    if ctx.rain is not None:
+        lines.append(h(ctx.rain.status()))
     if ctx.warnings:
         lines.append("")
         lines.append(b(f"Config warnings ({len(ctx.warnings)})"))
@@ -244,6 +246,18 @@ async def cmd_outside(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         area = hits[0]
     telemetry.note(intent="/outside")
     await reply(update, h(await ctx.outside.summary(area, region)))
+
+
+@restricted
+async def cmd_rain(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """The rain card: radar GIF, chances, 6 h outlook and laundry, without the LLM (Phase 11)."""
+    ctx = app_ctx(context)
+    telemetry.note(intent="/rain")
+    if ctx.rain is None:
+        await reply(update, "The rain map is switched off (RAIN=off in .env).")
+        return
+    from iotbot.bot import raincard
+    await raincard.send(update.effective_message, ctx.rain)
 
 
 @restricted
@@ -812,7 +826,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         w.awaiting.pop(user.id, None)
     if chat is None or chat.type != ChatType.PRIVATE:
         return
-    await on_chat(update, context, ctx.assistant, actor_of(update, ctx, "llm"), msg.text)
+    await on_chat(update, context, ctx.assistant, actor_of(update, ctx, "llm"), msg.text, rain=ctx.rain)
 
 
 async def _wizard_text(update: Update, context: ContextTypes.DEFAULT_TYPE, w: wz.Wizard, text: str) -> None:

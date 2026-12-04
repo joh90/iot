@@ -7,6 +7,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from iotbot.ac.service import AcService
@@ -20,7 +21,7 @@ from iotbot.llm.diary import DiaryTools
 from iotbot.llm.home import HomeTools
 from iotbot.llm.memory import Memory, MemoryTools
 from iotbot.llm.replay import ReplayLog
-from iotbot.llm.world import HolidayTools, OutsideTools
+from iotbot.llm.world import HolidayTools, OutsideTools, RainTools
 from iotbot.outside.holidays import Holidays
 from iotbot.outside.nea import NeaClient
 from iotbot.outside.weather import Outside
@@ -35,6 +36,9 @@ from iotbot.services.devices import DeviceService
 from iotbot.services.users import UserService, validate_users
 from iotbot.store import JsonlLog, JsonStore, StoreError, read_json
 from iotbot.telemetry import Tracker
+
+if TYPE_CHECKING:
+    from iotbot.outside.rain import Rain
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +58,7 @@ class AppContext:
     assistant: Assistant | None = None          # None: LLM_ENABLED=off
     memory: Memory | None = None
     outside: Outside | None = None
+    rain: Rain | None = None
     holidays: Holidays | None = None
     presence: Presence | None = None             # None: PRESENCE=off or no AC encoder
     offers: Offers | None = None
@@ -166,8 +171,15 @@ def build_context(settings: Settings, transport: Transport | None = None) -> App
     scheduler.notify = notifier.on_fire
 
     # NEA: keyless, read-only, also used by /outside when the LLM is off
-    outside = Outside(NeaClient(), settings.timezone, home=settings.outside_area,
+    outside = Outside(NeaClient(api_key=settings.datagov_api_key), settings.timezone, home=settings.outside_area,
                       home_regions=settings.outside_regions)
+    rain = None
+    if settings.rain:
+        # Phase 11: numpy + Pillow are imported only when it is on (about 2 s on a Pi 3)
+        from iotbot.outside.rain import RadarArchive, Rain
+        rain = Rain(outside.nea, outside, RadarArchive(settings.state_dir / "radar", ZoneInfo(settings.timezone)),
+                    JsonlLog(settings.log_dir, "radar", settings.timezone), settings.timezone,
+                    home_latlon=settings.home_latlon, radius_km=settings.rain_radius_km)
     holidays = Holidays(settings.state_dir / "holidays.json", settings.timezone)
     if (w := holidays.load()):
         warnings.append(w)
@@ -208,7 +220,7 @@ def build_context(settings: Settings, transport: Transport | None = None) -> App
         settings=settings, registry=registry, hub=hub,
         devices=devices, users=users, ac=ac,
         schedules=schedules, scheduler=scheduler, notifier=notifier, tracker=tracker, assistant=assistant, memory=memory,
-        outside=outside, holidays=holidays, presence=presence, offers=offers, warnings=warnings,
+        outside=outside, holidays=holidays, presence=presence, offers=offers, warnings=warnings, rain=rain,
     )
     if assistant is not None:
         home = HomeTools(ctx)
@@ -217,6 +229,9 @@ def build_context(settings: Settings, transport: Transport | None = None) -> App
         assistant.add_tools(DiaryTools(ctx, memory).tools)
         assistant.add_tools(OutsideTools(outside).tools)
         assistant.add_tools(HolidayTools(holidays).tools)
+        if rain is not None:
+            assistant.add_tools(RainTools(rain).tools)
+            assistant.rain_card = True
     for w in warnings:
         logger.warning("Config: %s", w)
     return ctx

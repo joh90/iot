@@ -465,7 +465,15 @@ def test_aircon_only_prompt_and_tool_specs_are_pinned(tmp_path):
     # 2026-12-01). A deliberate change updates the hash.
     import hashlib
 
-    c = make_ctx(tmp_path)
-    blob = json.dumps({"system": c.assistant.system_prompt(),
-                       "tools": [t.spec() for t in c.assistant.tools_for(Actor(111, "Alice", "llm"))]}, sort_keys=True)
-    assert hashlib.sha256(blob.encode()).hexdigest() == "085009acbcc0e2a0ceff6c13ab5494a92837233158950104938513a1778d6ee1"
+    # Phase 11 (2026-12-05): RAIN=on swaps the weather rule for the rain rule and adds the rain tool;
+    # RAIN=off keeps the earlier prompt byte for byte.
+    def pin(c):
+        blob = json.dumps({"system": c.assistant.system_prompt(),
+                           "tools": [t.spec() for t in c.assistant.tools_for(Actor(111, "Alice", "llm"))]},
+                          sort_keys=True)
+        return hashlib.sha256(blob.encode()).hexdigest()
+
+    (tmp_path / "off").mkdir()
+    assert pin(make_ctx(tmp_path / "off", env={"RAIN": "off"})) == \
+        "085009acbcc0e2a0ceff6c13ab5494a92837233158950104938513a1778d6ee1"
+    assert pin(make_ctx(tmp_path)) == "a6a00118c13b48947bd98725272ee74523d6ac30e4f68b6818f67a9fef5c4e6b"

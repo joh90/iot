@@ -67,6 +67,7 @@ COMMANDS = [
     ("stats", "Speed, failures, LLM health"),
     ("memory", "What the assistant remembers"),
     ("outside", "Weather and air (NEA)"),
+    ("rain", "Rain map, next hour, laundry"),
     ("phone", "Your phone for welcome-home offers"),
 ]
 
@@ -162,6 +163,8 @@ def build_application(ctx: AppContext) -> Application:
             # MOM's list: refreshed in the background when over a month old (never blocks startup)
             app.bot_data["holidays_task"] = asyncio.create_task(ctx.holidays.run())
         app.bot_data["heartbeat_task"] = asyncio.create_task(_heartbeat(app, ctx))
+        if ctx.rain:
+            ctx.rain.start()
         logger.info("%s running (build %s)", ctx.settings.bot_name, BUILD)
 
     async def post_stop(app: Application) -> None:
@@ -175,6 +178,8 @@ def build_application(ctx: AppContext) -> Application:
         if ctx.assistant:
             await ctx.assistant.drain()
             await ctx.assistant.llm.aclose()
+        if ctx.rain:
+            await ctx.rain.stop()
         if ctx.outside:
             await ctx.outside.nea.aclose()
         for name in ("holidays_task", "heartbeat_task"):
@@ -212,7 +217,7 @@ def register(app: Application) -> None:
                        ("off", hd.cmd_off), ("d", hd.cmd_device), ("user", hd.cmd_user),
                        ("adduser", hd.cmd_adduser), ("schedule", hd.cmd_schedule),
                        ("stats", hd.cmd_stats), ("memory", hd.cmd_memory), ("outside", hd.cmd_outside),
-                       ("phone", hd.cmd_phone)):
+                       ("phone", hd.cmd_phone), ("rain", hd.cmd_rain)):
         app.add_handler(CommandHandler(name, func, filters=new_only))
     # Plain text: the wizard's "Type a time", else the chat assistant (private chats only)
     app.add_handler(MessageHandler(new_only & filters.TEXT & ~filters.COMMAND, hd.on_text))

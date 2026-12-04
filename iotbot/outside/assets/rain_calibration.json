@@ -1,0 +1,27 @@
+{
+ "fitted": "2026-12-05",
+ "features": [
+  "p",
+  "persist",
+  "cover",
+  "near"
+ ],
+ "source": "pc-backtest",
+ "data": "2026-08-17..2026-12-04, 110 days, 13 NEA area centres",
+ "validated": "train before 2026-11-15, test after: skill vs persistence +0.15 (30 and 60 min)",
+ "rows": 366236,
+ "p30": [
+  -4.07468,
+  4.95965,
+  -1.48212,
+  11.8217,
+  0.15677
+ ],
+ "p60": [
+  -3.41053,
+  4.42442,
+  -0.83109,
+  9.07055,
+  0.14494
+ ]
+}

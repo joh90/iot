@@ -10,7 +10,9 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import time
+from typing import TYPE_CHECKING
 
 from telegram import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction, ParseMode
@@ -18,6 +20,7 @@ from telegram.error import TelegramError
 from telegram.ext import ContextTypes
 
 from iotbot import telemetry
+from iotbot.bot import raincard
 from iotbot.bot import wizard as wz
 from iotbot.bot.callbacks import encode
 from iotbot.bot.text import b, h, popup, reply, safe_edit
@@ -26,6 +29,9 @@ from iotbot.llm.cards import CARD_TTL_S, Card, CardError, Done, Prepared
 from iotbot.llm.loop import MAX_WRITES
 from iotbot.llm.memory import Memory, card_rules, step_text
 from iotbot.result import Actor
+
+if TYPE_CHECKING:
+    from iotbot.outside.rain import Rain
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +49,7 @@ FAILED = {
     "promise": ("I cannot change how I work by agreeing in chat. Nothing was changed. To skip the card, "
                 "ask me to remember it as a no-card note (it shows in /memory)."),
 }
+RAIN_PROMISE_RE = re.compile(r"\brain (card|map)\b", re.IGNORECASE)
 FAILED_OTHER = f"Sorry, I could not work that out. Try saying it another way, or {FALLBACK}."
 
 
@@ -70,7 +77,7 @@ async def _keep_typing(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> None
 
 
 async def on_chat(update: Update, context: ContextTypes.DEFAULT_TYPE, assistant: Assistant | None,
-                  actor: Actor, text: str, forwarded: bool | None = None) -> None:
+                  actor: Actor, text: str, forwarded: bool | None = None, rain: Rain | None = None) -> None:
     """`forwarded`: set by a which-one tap (its update is the bot's own question, so the original
     message's forward mark is carried here); None = look at the message."""
     if assistant is None:
@@ -102,6 +109,18 @@ async def on_chat(update: Update, context: ContextTypes.DEFAULT_TYPE, assistant:
                 for i, (label, _, _) in enumerate(o.ask.options)]
         await update.effective_message.reply_text(h(o.ask.text), parse_mode=ParseMode.HTML,
                                                   reply_markup=InlineKeyboardMarkup(rows))
+    elif o.kind == "answer" and rain is not None and o.turn and (
+            any(n == "rain" for n, _ in o.turn.reads) or RAIN_PROMISE_RE.search(o.text or "")):
+        # Also when the model only said the card is coming without calling the tool (eval 2026-12-05:
+        # "will it rain later?" -> "The rain card will come right after my reply.")
+        # The rain card carries every number; the model's words only when it also looked up something else
+        if any(n != "rain" for n, _ in o.turn.reads):
+            await reply(update, outcome_text(o))
+        try:
+            await raincard.send(update.effective_message, rain)
+        except Exception:  # noqa: BLE001 -- never leave the person with nothing
+            logger.exception("Rain card failed")
+            await reply(update, outcome_text(o))
     else:
         await reply(update, outcome_text(o))
     if o.kind in ("actions", "answer") and o.turn and o.turn.forced:

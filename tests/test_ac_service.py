@@ -62,6 +62,8 @@ def no_network(ctx):
         ctx.outside.nea.http = httpx.AsyncClient(transport=httpx.MockTransport(_no_llm))
     if ctx.holidays:
         ctx.holidays.http = httpx.AsyncClient(transport=httpx.MockTransport(_no_llm))
+    if ctx.rain:
+        ctx.rain.meteo.http = httpx.AsyncClient(transport=httpx.MockTransport(_no_llm))
     if ctx.presence:
         ctx.presence.net = NoLan()
 

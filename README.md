@@ -21,6 +21,8 @@ Design decisions and the roadmap (AC state engine, scheduling, prompts, telemetr
   remotes, failed sends and who or what sent them, TV sends (buttons, chat, schedules), strangers, chat
   assistant use, and whether the LLM PC answers (default 7 days)
 - `/phone` sets up your phone for welcome-home and everyone-out offers (see "Presence" below)
+- `/rain` sends the rain map: the last hour of NEA radar plus a 30 min forecast, the chance of rain at
+  home, a 6 h outlook and laundry drying (see "Rain map" below). Weather questions in chat get it too
 - Plain messages in a private chat go to the chat assistant (see below), e.g. "a bit cooler in the
   bedroom", "off the office aircon at 7am weekdays", "is the bedroom aircon on?"
 
@@ -30,14 +32,14 @@ Only approved Telegram user ids can use the bot; usernames are not checked.
 
 ## Files
 
-| File            | Tracked | What it holds                                                                                                                                                                                                                                                                                 |
-|-----------------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `.env`          | no      | Bot token and paths (copy `.env.example`)                                                                                                                                                                                                                                                     |
-| `devices.json`  | no      | Your rooms, RM remotes, devices and plugs (`devices.example.json`)                                                                                                                                                                                                                            |
-| `users.json`    | no      | Approved users `{"<telegram id>": "<name>"}` (`users.example.json`)                                                                                                                                                                                                                           |
-| `commands.json` | yes     | Captured IR codes by device type / brand / model                                                                                                                                                                                                                                              |
-| `logs/*.jsonl`  | no      | `device_events-YYYY-MM.jsonl` (every send), `turns-YYYY-MM.jsonl` (every message, tap and schedule fire, with its text and timings), `audit-YYYY-MM.jsonl` (user changes), `schedule_events-YYYY-MM.jsonl`, `presence_events-YYYY-MM.jsonl`, `llm/llm-YYYY-MM-DD.jsonl` (chat turns, 90 days) |
-| `state/`        | no      | `ac_state.json` (last state sent per aircon), `schedules.json`, `memory.json` (notes and recipes), `phones.json` (presence), `holidays.json` (MOM list cache)                                                                                                                                 |
+| File            | Tracked | What it holds                                                                                                                                                                                                                                                                                                                                                           |
+|-----------------|---------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `.env`          | no      | Bot token and paths (copy `.env.example`)                                                                                                                                                                                                                                                                                                                               |
+| `devices.json`  | no      | Your rooms, RM remotes, devices and plugs (`devices.example.json`)                                                                                                                                                                                                                                                                                                      |
+| `users.json`    | no      | Approved users `{"<telegram id>": "<name>"}` (`users.example.json`)                                                                                                                                                                                                                                                                                                     |
+| `commands.json` | yes     | Captured IR codes by device type / brand / model                                                                                                                                                                                                                                                                                                                        |
+| `logs/*.jsonl`  | no      | `device_events-YYYY-MM.jsonl` (every send), `turns-YYYY-MM.jsonl` (every message, tap and schedule fire, with its text and timings), `audit-YYYY-MM.jsonl` (user changes), `schedule_events-YYYY-MM.jsonl`, `presence_events-YYYY-MM.jsonl`, `radar-YYYY-MM.jsonl` (a summary per radar frame and the hourly outlook), `llm/llm-YYYY-MM-DD.jsonl` (chat turns, 90 days) |
+| `state/`        | no      | `ac_state.json` (last state sent per aircon), `schedules.json`, `memory.json` (notes and recipes), `phones.json` (presence), `holidays.json` (MOM list cache), `radar/` (radar frames, 30 days), `rain_calibration.json` (the Pi's own refit)                                                                                                                           |
 
 JSON files are written atomically (temp file, fsync, rename) with a `.bak` of the previous good
 version. If a file is damaged after a power cut, the bot loads the `.bak` and says so in `/status`.
@@ -357,6 +359,41 @@ Holidays ("is next Monday a PH?", "next long weekend?", "holidays next year"):
 
 Every chat turn that reached the model has its full requests and replies in
 `logs/llm/llm-YYYY-MM-DD.jsonl` (kept 90 days), to replay against a new model or prompt later. Group chats and strangers never reach the model.
+
+## Rain map (/rain)
+
+`/rain`, or any weather, rain or laundry question in chat ("how's the weather?", "will it rain
+later?", "can I dry clothes?"), sends one animated map with a caption:
+
+- **Map** (private chats only, like everything else): the island view of NEA's rain radar for the last hour (a frame every 5 minutes), then 30
+  minutes of forecast frames, hatched and boxed in orange "FORECAST ... (rough)". A ring marks 5 km
+  around home. Below the map, a strip shows the next 6 hours: chance of rain per hour and how well
+  laundry would dry (good, fair, slow, rain, night).
+- **Caption**: rain at home now (NEA's words: light ... heavy, and how much of the ring), the chance of
+  rain at home in the next 30 and 60 minutes, NEA's 2-hour forecast, what the rain gauges within 5 km
+  measured in the last 30 minutes, and a laundry line ("good from 09:00 to 12:00, bring in by 11:45").
+  Every number comes from code, never from the model; in chat the model's own words are dropped
+  unless the message also asked something else.
+- **How the forecast works**: the bot compares the last frames to see which way and how fast the rain
+  is moving, slides it forward, and counts how many of 25 slightly different slides reach home. A
+  calibration fitted on months of past radar turns that count into a fair %. In Singapore rain often
+  forms in place, which no radar can see coming, so the forecast frames stay marked rough. Past the
+  first hour the outlook takes the most worried of: the weather models (Open-Meteo, asked for a fixed
+  point at Singapore's centre, never home), NEA's 2-hour and 24-hour text, and the radar.
+- **Rain** means radar level 8 or more over at least 2% of the ring: checked against the 91 NEA rain
+  gauges, lighter echo is usually drizzle the gauges do not even register.
+- **Drying** (window poles, exposed): an evaporation rate from temperature, humidity, wind and sun;
+  a chance of rain of 50% or more in an hour vetoes it.
+- **Data**: radar from data.gov.sg (Singapore Open Data Licence; never weather.gov.sg, whose terms forbid
+  automated copying), models from Open-Meteo.com (CC BY 4.0), base map from OpenStreetMap. The caption
+  credits all three.
+- The bot records a radar frame every 5 minutes (`state/radar/`, about 2 MB a day, 30 days kept) and a
+  summary line per frame (`logs/radar-YYYY-MM.jsonl`); on the 1st of each month it refits the
+  calibration from those lines on the Pi itself. `/rain` works without the PC. If NEA is late the map
+  says how old it is; with no radar at all the caption still goes out.
+- `.env`: `RAIN=off` switches it off; `HOME_LATLON=lat,lon` moves the ring from the `OUTSIDE_AREA` centre
+  to your block (never sent anywhere as coordinates, but the ring on the map shows the area); `RAIN_RADIUS_KM` sets the ring; `DATAGOV_API_KEY` (free) doubles
+  NEA's rate limit.
 
 ## Presence (/phone)
 

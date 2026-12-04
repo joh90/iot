@@ -21,6 +21,14 @@ COPY iotbot ./iotbot
 RUN uv sync --frozen --no-dev --no-editable
 
 FROM python:3.13-slim
+# Runtime libraries of the piwheels numpy / Pillow builds (the radar GIF, Phase 11). Pillow's AVIF
+# stack is left out: only its optional _avif module needs it, and the bot never reads AVIF.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libopenblas0-pthread libgfortran5 \
+        libjpeg62-turbo libopenjp2-7 libtiff6 zlib1g libxcb1 libfreetype6 liblcms2-2 \
+        libwebp7 libwebpdemux2 libwebpmux3 \
+    && rm -rf /var/lib/apt/lists/*
 # uid 1001 = the Pi user that owns data/, so files written to the mounted /data stay owned by that user
 RUN useradd --uid 1001 --no-create-home --shell /usr/sbin/nologin iotbot
 COPY --from=build /app/.venv /app/.venv

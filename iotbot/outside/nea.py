@@ -1,6 +1,7 @@
 """NEA real-time feeds from data.gov.sg v2: keyless, cached, throttled (Phase 4.8).
 
-data.gov.sg allows 6 keyless real-time calls per 10 s; we keep to MAX_CALLS per WINDOW_S.
+data.gov.sg allows 6 keyless real-time calls per 10 s (12 with a free key); we keep to
+MAX_CALLS (KEY_MAX_CALLS) per WINDOW_S.
 Each reply is cached FRESH_S. When NEA fails (down, slow, 429, bad JSON) the last good
 reply is used up to STALE_MAX_S old, marked stale with its age (PLAN "NEA down").
 """
@@ -23,6 +24,7 @@ BASE = "https://api-open.data.gov.sg/v2/real-time/api/"
 FRESH_S = 600
 STALE_MAX_S = 6 * 3600
 MAX_CALLS = 5
+KEY_MAX_CALLS = 10
 WINDOW_S = 10.0
 TIMEOUT_S = 5.0              # the whole call (connect + read), so a chat turn stays under its 20 s cap
 MAX_WAIT_S = WINDOW_S + 1.0   # one full window: a slot always comes; then give up
@@ -46,9 +48,12 @@ class Fetched:
 
 class NeaClient:
     def __init__(self, http: httpx.AsyncClient | None = None, clock: Callable[[], float] = time.time,
-                 base: str = BASE):
+                 base: str = BASE, api_key: str = ""):
         self.http = http or httpx.AsyncClient(timeout=TIMEOUT_S, headers={"User-Agent": "iotbot (home use)"})
         self.base = base
+        # A free data.gov.sg key doubles the limit (12 / 10 s); sent only to data.gov.sg, never logged
+        self._headers = {"x-api-key": api_key} if api_key else {}
+        self.max_calls = KEY_MAX_CALLS if api_key else MAX_CALLS
         self._clock = clock
         self._cache: dict[str, Fetched] = {}
         self._calls: deque[float] = deque()
@@ -75,7 +80,7 @@ class NeaClient:
                     raise NeaError("busy")
                 self.calls += 1
                 async with asyncio.timeout(TIMEOUT_S):
-                    r = await self.http.get(self.base + feed, params=params)
+                    r = await self.http.get(self.base + feed, params=params, headers=self._headers)
                 if r.status_code != 200:
                     raise NeaError(f"HTTP {r.status_code}")
                 body = r.json()
@@ -115,7 +120,7 @@ class NeaClient:
             now = time.monotonic()
             while self._calls and now - self._calls[0] >= WINDOW_S:
                 self._calls.popleft()
-            if len(self._calls) < MAX_CALLS:
+            if len(self._calls) < self.max_calls:
                 self._calls.append(now)
                 return True
             wait = WINDOW_S - (now - self._calls[0]) + 0.05
