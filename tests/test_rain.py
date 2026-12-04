@@ -266,6 +266,9 @@ def test_archive_saves_reads_packs_and_prunes(tmp_path):
     a.tidy(datetime(2026, 12, 3).date())                                      # repacked: nothing lost
     assert [b for _, b in a.recent(day1 + timedelta(minutes=10), 5)] == [b"late", b"one", b"two"]
     assert not (tmp_path / "2026-12-01").exists()
+    (tmp_path / "2026-12-02.zip").write_bytes(b"not a zip")                    # a corrupt zip...
+    a.save(datetime(2026, 12, 2, 1, 0, tzinfo=SGT), b"three")
+    assert [b for _, b in a.recent(datetime(2026, 12, 2, 1, 0, tzinfo=SGT), 5)][-1] == b"three"   # ...hides no frames
     a.tidy(datetime(2026, 12, 4).date())
     assert not (tmp_path / "2026-12-01.zip").exists()                          # older than 2 days
 
@@ -552,6 +555,9 @@ def test_calibration_load_prefers_the_pis_own_fit(tmp_path):
     assert calibrate.load(tmp_path) == packaged                                   # not numbers: not used
     (tmp_path / "rain_calibration.json").write_text('{"p30": [0, NaN, 0, 0, 0], "p60": [0, 1, 0, 0, 0]}')
     assert calibrate.load(tmp_path) == packaged
+    for junk in ("null", "[]", '"x"'):
+        (tmp_path / "rain_calibration.json").write_text(junk)
+        assert calibrate.load(tmp_path) == packaged                               # never a crash at startup
 
 
 def test_packaged_calibration_ships_and_makes_sense(tmp_path):

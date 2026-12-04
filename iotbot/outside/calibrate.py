@@ -67,7 +67,7 @@ def load(state_dir: Path) -> dict[str, Any] | None:
             else:
                 continue
             c = json.loads(text)
-            if all(isinstance(c.get(k), list) and len(c[k]) == len(FEATURES) + 1
+            if isinstance(c, dict) and all(isinstance(c.get(k), list) and len(c[k]) == len(FEATURES) + 1
                    and all(isinstance(v, (int, float)) and math.isfinite(v) for v in c[k]) for k in ("p30", "p60")):
                 return c
         except (OSError, ValueError, FileNotFoundError):
@@ -101,6 +101,8 @@ def refit(rows: list[dict[str, Any]], radius_cover: float, today: date | None = 
         y60.append(float(any(later)))
     if len(y30) < MIN_ROWS or sum(y30) < MIN_EVENTS or sum(y60) < MIN_EVENTS:
         return None
+    w30, w60 = fit_logistic(np.array(x30), np.array(y30)), fit_logistic(np.array(x60), np.array(y60))
+    if not (np.isfinite(w30).all() and np.isfinite(w60).all()):
+        return None
     return {"fitted": str(today or date.today()), "features": list(FEATURES), "rows": len(y30),
-            "p30": [round(float(v), 5) for v in fit_logistic(np.array(x30), np.array(y30))],
-            "p60": [round(float(v), 5) for v in fit_logistic(np.array(x60), np.array(y60))], "source": "pi"}
+            "p30": [round(float(v), 5) for v in w30], "p60": [round(float(v), 5) for v in w60], "source": "pi"}

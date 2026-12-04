@@ -87,19 +87,27 @@ class RadarArchive:
         frames: dict[str, bytes] = {}
         folder = self.dir / f"{d:%Y-%m-%d}"
         z = self.dir / f"{d:%Y-%m-%d}.zip"
+        # Both can exist: a late frame for a day that was already packed lands in a new folder
         try:
-            # Both can exist: a late frame for a day that was already packed lands in a new folder
             if z.exists():
                 with zipfile.ZipFile(z) as f:
                     for name in f.namelist():
                         frames[name[:4]] = f.read(name)
+        except (OSError, zipfile.BadZipFile) as e:
+            logger.warning("Radar archive %s unreadable: %s", z.name, e)
+        try:
             if folder.is_dir():
                 for p in folder.glob("[0-9][0-9][0-9][0-9].png"):
                     frames[p.stem] = p.read_bytes()
-            return [(self._at(d, k), frames[k]) for k in sorted(frames)]
-        except (OSError, zipfile.BadZipFile, ValueError) as e:
-            logger.warning("Radar archive %s unreadable: %s", d, e)
-            return []
+        except OSError as e:
+            logger.warning("Radar archive %s unreadable: %s", folder.name, e)
+        out = []
+        for k in sorted(frames):
+            try:
+                out.append((self._at(d, k), frames[k]))
+            except ValueError:
+                continue
+        return out
 
     def _at(self, d: date, hhmm: str) -> datetime:
         return datetime(d.year, d.month, d.day, int(hhmm[:2]), int(hhmm[2:4]), tzinfo=self.tz)
@@ -118,18 +126,27 @@ class RadarArchive:
             tmp = self.dir / f".{folder.name}.zip.tmp"
             done = self.dir / f"{folder.name}.zip"
             pngs = {p.name: p for p in folder.glob("[0-9][0-9][0-9][0-9].png")}
-            with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
-                if done.exists():                 # packed already (a frame came in late): keep what is in it
-                    try:
-                        with zipfile.ZipFile(done) as old:
-                            for name in old.namelist():
-                                if name not in pngs:
-                                    z.writestr(name, old.read(name))
-                    except (OSError, zipfile.BadZipFile) as e:
-                        logger.warning("Radar archive %s unreadable, repacking: %s", done.name, e)
-                for name in sorted(pngs):
-                    z.write(pngs[name], name)
-            tmp.replace(done)
+            try:
+                with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
+                    if done.exists():             # packed already (a frame came in late): keep what is in it
+                        try:
+                            with zipfile.ZipFile(done) as old:
+                                for name in old.namelist():
+                                    if name in pngs:
+                                        continue
+                                    try:
+                                        z.writestr(name, old.read(name))
+                                    except (OSError, zipfile.BadZipFile) as e:
+                                        logger.warning("Radar archive %s/%s unreadable: %s", done.name, name, e)
+                        except (OSError, zipfile.BadZipFile) as e:
+                            logger.warning("Radar archive %s unreadable, repacking: %s", done.name, e)
+                    for name in sorted(pngs):
+                        z.write(pngs[name], name)
+                tmp.replace(done)
+            except OSError as e:                  # disk full: keep the folder, try again tomorrow
+                logger.warning("Radar archive %s not packed: %s", folder.name, e)
+                tmp.unlink(missing_ok=True)
+                continue
             shutil.rmtree(folder, ignore_errors=True)
         cutoff = today - timedelta(days=self.keep_days)
         for z in self.dir.glob("????-??-??.zip"):
@@ -551,7 +568,8 @@ class Rain:
             head += " (last hour + 30 min forecast, rough)" if fresh else f" (radar {int(age // 60)} min old, NEA late)"
         else:
             head = f"Rain {now:%H:%M} (no radar right now)"
-        lines += [head, "", self._home_line(nc, fresh, updating=bool(frames) and nc is None)]
+        updating = bool(frames) and nc is None and self._home is not None
+        lines += [head, "", self._home_line(nc, fresh, updating=updating)]
         p2 = outlook.nea_pct(nea2h)
         if nc is not None and fresh:
             c30, c60 = self.chances(nc)
