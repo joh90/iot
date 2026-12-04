@@ -188,17 +188,17 @@ point only; all approved users; alerts later. Research notes kept privately.
 | #     | Status | Task                                                                                                     |
 |-------|--------|----------------------------------------------------------------------------------------------------------|
 | 11.0  | [x]    | Pi 3 benchmark in a throwaway container: numpy + Pillow (piwheels) +21 MB image, GIF 2.4 s, 47 MB peak   |
-| 11.1  | [r]    | radar.py: data.gov.sg 70 km frame (never weather.gov.sg, ToU 6.2), geometry, 33 levels; optional API key |
-| 11.2  | [r]    | Recorder in the bot: frame every 5 min, state/radar/ day folders -> zips, 30 days; logs/radar summary    |
-| 11.3  | [r]    | Own base map from OSM coastlines (tools/make_basemap.py), island view, place names                       |
-| 11.4  | [r]    | nowcast.py: one motion vector, slide forward, 25-member ensemble %; rain = level 8+ (gauge check)        |
-| 11.5  | [r]    | outlook.py: Open-Meteo at a fixed SG point + NEA 2 h / 24 h text + radar, hourly max, 6 h                |
-| 11.6  | [r]    | Drying score (exposed poles): evaporation from T, RH, wind, sun; rain veto; window + bring-in-by         |
-| 11.7  | [r]    | rainmap.py GIF: map + 6 h strip, fixed palette, hatched forecast frames, holds; caption from code        |
-| 11.8  | [r]    | /rain + chat: rain tool, the code-built card replaces the model's words; promise safety net              |
-| 11.9  | [r]    | Backfill 110 days (PC, keyless), backtest: +0.15 Brier skill vs persistence (test 20 d); fit; Pi refits  |
-| 11.10 | [~]    | Tests, reviews, chat eval (weather 54/54; aircon + TV suites vs 90/93, 147/153), docs                    |
-| 11.11 | [ ]    | Ship if all green: deploy (rollback d1ad368), secret scan, push                                          |
+| 11.1  | [x]    | radar.py: data.gov.sg 70 km frame (never weather.gov.sg, ToU 6.2), geometry, 33 levels; optional API key |
+| 11.2  | [x]    | Recorder in the bot: frame every 5 min, state/radar/ day folders -> zips, 30 days; logs/radar summary    |
+| 11.3  | [x]    | Own base map from OSM coastlines (tools/make_basemap.py), island view, place names                       |
+| 11.4  | [x]    | nowcast.py: one motion vector, slide forward, 25-member ensemble %; rain = level 8+ (gauge check)        |
+| 11.5  | [x]    | outlook.py: Open-Meteo at a fixed SG point + NEA 2 h / 24 h text + radar, hourly max, 6 h                |
+| 11.6  | [x]    | Drying score (exposed poles): evaporation from T, RH, wind, sun; rain veto; window + bring-in-by         |
+| 11.7  | [x]    | rainmap.py GIF: map + 6 h strip, fixed palette, hatched forecast frames, holds; caption from code        |
+| 11.8  | [x]    | /rain + chat: rain tool, the code-built card replaces the model's words; promise safety net              |
+| 11.9  | [x]    | Backfill 110 days (PC, keyless), backtest: +0.15 Brier skill vs persistence (test 20 d); fit; Pi refits  |
+| 11.10 | [x]    | Tests, reviews, chat eval (weather 54/54; aircon + TV suites vs 90/93, 147/153), docs                    |
+| 11.11 | [x]    | Shipped 2026-12-05 (build 50b1c5f): Pi card 4.3 s cold, 61 MB peak; --check clean; secret scan; push     |
 
 ## Later phases (coarse; split into numbered subtasks when started)
 
