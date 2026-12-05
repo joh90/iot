@@ -257,7 +257,11 @@ async def cmd_rain(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await reply(update, "The rain map is switched off (RAIN=off in .env).")
         return
     from iotbot.bot import raincard
-    await raincard.send(update.effective_message, ctx.rain)
+    try:
+        await raincard.send(update.effective_message, ctx.rain)
+    except Exception:  # noqa: BLE001 -- say so plainly instead of the generic error
+        logging.getLogger(__name__).exception("Rain card failed")
+        await reply(update, "The rain map could not be made right now. Try again in a minute.")
 
 
 @restricted

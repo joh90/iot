@@ -49,7 +49,12 @@ FAILED = {
     "promise": ("I cannot change how I work by agreeing in chat. Nothing was changed. To skip the card, "
                 "ask me to remember it as a no-card note (it shows in /memory)."),
 }
-RAIN_PROMISE_RE = re.compile(r"\brain (card|map)\b", re.IGNORECASE)
+# The model says the rain card is coming without calling the tool: delivery words only, so an answer
+# that just mentions the map ("the rain map shows the east") is left alone
+RAIN_PROMISE_RE = re.compile(
+    r"\brain (card|map)\b[^.!?\n]{0,40}\b(will|is coming|coming|comes|follows|below|right after|on its way)\b|"
+    r"\b(here is|here's|sending|i'll send|i will send)\b[^.!?\n]{0,30}\brain (card|map)\b", re.IGNORECASE)
+RAIN_SENT_NOTE = "(sent the rain card: map, next hour chances and laundry outlook)"
 FAILED_OTHER = f"Sorry, I could not work that out. Try saying it another way, or {FALLBACK}."
 
 
@@ -101,30 +106,42 @@ async def on_chat(update: Update, context: ContextTypes.DEFAULT_TYPE, assistant:
                        model=o.turn.model, tool_calls=o.turn.tool_calls, llm_rounds=o.turn.rounds)
     if forwarded is None:
         forwarded = getattr(update.effective_message, "forward_origin", None) is not None
+    rain_read = rain is not None and o.turn is not None and any(n == "rain" for n, _ in o.turn.reads)
     if o.kind == "actions":
         await show_actions(update, context, assistant, actor, text, o, forwarded)
+        if rain_read:                                     # "turn on the aircon and will it rain?"
+            await _send_rain(update, rain)
     elif o.kind == "asked" and o.ask:
         o.ask.forwarded = forwarded
         rows = [[InlineKeyboardButton(label, callback_data=encode(WHICH, "o", o.ask.id, str(i)))]
                 for i, (label, _, _) in enumerate(o.ask.options)]
         await update.effective_message.reply_text(h(o.ask.text), parse_mode=ParseMode.HTML,
                                                   reply_markup=InlineKeyboardMarkup(rows))
-    elif o.kind == "answer" and rain is not None and o.turn and (
-            any(n == "rain" for n, _ in o.turn.reads) or RAIN_PROMISE_RE.search(o.text or "")):
+    elif o.kind == "answer" and rain is not None and o.turn and (rain_read or RAIN_PROMISE_RE.search(o.text or "")):
         # Also when the model only said the card is coming without calling the tool (eval 2026-12-05:
         # "will it rain later?" -> "The rain card will come right after my reply.")
         # The rain card carries every number; the model's words only when it also looked up something else
-        if any(n != "rain" for n, _ in o.turn.reads):
+        shown = any(n != "rain" for n, _ in o.turn.reads)
+        if shown:
             await reply(update, outcome_text(o))
-        try:
-            await raincard.send(update.effective_message, rain)
-        except Exception:  # noqa: BLE001 -- never leave the person with nothing
-            logger.exception("Rain card failed")
+        if await _send_rain(update, rain):
+            if not shown:
+                assistant.replace_last_reply(actor.user_id, RAIN_SENT_NOTE)
+        elif not shown:
             await reply(update, outcome_text(o))
     else:
         await reply(update, outcome_text(o))
     if o.kind in ("actions", "answer") and o.turn and o.turn.forced:
         await show_anyway(update, assistant, actor, o)
+
+
+async def _send_rain(update: Update, rain: Rain) -> bool:
+    """The rain card; False when nothing at all could be sent (the caller then sends the text)."""
+    try:
+        return await raincard.send(update.effective_message, rain)
+    except Exception:  # noqa: BLE001 -- never leave the person with nothing
+        logger.exception("Rain card failed")
+        return False
 
 
 async def show_anyway(update: Update, assistant: Assistant, actor: Actor, o: Outcome) -> None:

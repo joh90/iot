@@ -79,6 +79,13 @@ def refit(rows: list[dict[str, Any]], radius_cover: float, today: date | None = 
     """Fit from the recorder's frame rows (oldest first). Truth for a row: rain (cover >=
     radius_cover) in any of the next 6 rows (30 min) / the next 12 (60 min), counted only when those
     rows are the consecutive 5-min frames. None when there is too little data."""
+    # One row per frame time: a full row (with the forecast) wins over a filled one (truth only)
+    by_at: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        at = r.get("at") if isinstance(r, dict) else None
+        if isinstance(at, str) and ("p30" in r or at not in by_at):
+            by_at[at] = r
+    rows = [by_at[k] for k in sorted(by_at)]
     times = []
     for r in rows:
         try:

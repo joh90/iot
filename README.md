@@ -363,10 +363,14 @@ Every chat turn that reached the model has its full requests and replies in
 ## Rain map (/rain)
 
 `/rain`, or any weather, rain or laundry question in chat ("how's the weather?", "will it rain
-later?", "can I dry clothes?"), sends one animated map with a caption:
+later?", "can I dry clothes?"), sends one animated map with a caption. The map is a sharp silent
+MP4 (1954 px wide) the bot encodes itself with a small ffmpeg built into the image: Telegram turns an
+uploaded GIF into a 320 px video, so a GIF is only the fallback. It is redrawn in the background after
+every radar frame, so `/rain` answers in a few seconds:
 
 - **Map** (private chats only, like everything else): the island view of NEA's rain radar for the last hour (a frame every 5 minutes), then 30
-  minutes of forecast frames, hatched and boxed in orange "FORECAST ... (rough)". A ring marks 5 km
+  minutes of forecast frames, hatched and framed in orange "FORECAST ... (rough)". NEA's radar has only
+  217 x 120 points over the island, so the rain is drawn as smooth contours, not big squares. A ring marks 5 km
   around home. Below the map, a strip shows the next 6 hours: chance of rain per hour and how well
   laundry would dry (good, fair, slow, rain, night).
 - **Caption**: rain at home now (NEA's words: light ... heavy, and how much of the ring), the chance of

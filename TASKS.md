@@ -199,6 +199,10 @@ point only; all approved users; alerts later. Research notes kept privately.
 | 11.9  | [x]    | Backfill 110 days (PC, keyless), backtest: +0.15 Brier skill vs persistence (test 20 d); fit; Pi refits  |
 | 11.10 | [x]    | Tests, reviews, chat eval (weather 54/54; aircon + TV suites vs 90/93, 147/153), docs                    |
 | 11.11 | [x]    | Shipped 2026-12-05 (build 50b1c5f): Pi card 4.3 s cold, 61 MB peak; --check clean; secret scan; push     |
+| 11.12 | [r]    | Sharp map: Telegram shrank the GIF to 320x236 at 40 kbit/s; now a 1954 px H.264 MP4 (own small ffmpeg)   |
+| 11.13 | [r]    | Render at SCALE 9, smooth rain contours, palette with edge shades, 3x base map; built in the background  |
+| 11.14 | [r]    | Per-module review (10 agents, 22 confirmed): card blocked as fake claim, night laundry line, + 20 minor  |
+| 11.15 | [ ]    | Weather eval, backtest re-check (motion agreement), Pi bench, review; ship (rollback 50b1c5f), push      |
 
 ## Later phases (coarse; split into numbered subtasks when started)
 

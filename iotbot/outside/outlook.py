@@ -52,7 +52,7 @@ DAY = (7, 19)           # hours that can dry at all; outside = "night"
 @dataclass(frozen=True, slots=True)
 class HourOut:
     start: datetime
-    rain_pct: int
+    rain_pct: int | None   # None = no source had this hour
     drying: str            # good | fair | slow | rain | night
     score: int             # 0..100 drying potential (before the rain veto)
 
@@ -118,7 +118,7 @@ class OpenMeteo:
                         r = await self.http.get(OPEN_METEO, params=params)
                     r.raise_for_status()
                     h = r.json()["hourly"]
-                    if not all(isinstance(h.get(k), list) and len(h[k]) == len(h["time"]) for k in FIELDS):
+                    if not isinstance(h, dict) or not isinstance(h.get("time"), list) or not all(isinstance(h.get(k), list) and len(h[k]) == len(h["time"]) for k in FIELDS):
                         raise ValueError("missing fields")
                     self._data, self._at = h, self._clock()
                     return h, self._at
@@ -134,7 +134,11 @@ def blend(now: datetime, om: dict[str, list[Any]] | None, nea2h: str | None,
           nea24: list[tuple[datetime, datetime, str]], radar60: float | None) -> list[HourOut]:
     """HOURS hourly blocks starting at the current hour. Each hour's chance = the max of: the model
     (max of the hour and its neighbours: convection timing is +-1-2 h), NEA's 2 h text (first two
-    hours), NEA's 24 h text for the period, and the radar (first hour)."""
+    hours), NEA's 24 h text for the period, and the radar (first hour).
+
+    Open-Meteo's precipitation_probability and shortwave_radiation describe the PRECEDING hour, so
+    the block T..T+1 takes them from the row stamped T+1; temperature, humidity and wind are
+    instantaneous and come from row T."""
     start = now.replace(minute=0, second=0, microsecond=0)
     rows: dict[datetime, dict[str, Any]] = {}
     if om:
@@ -143,38 +147,41 @@ def blend(now: datetime, om: dict[str, list[Any]] | None, nea2h: str | None,
                 at = datetime.fromisoformat(t).replace(tzinfo=now.tzinfo)
             except (TypeError, ValueError):
                 continue
-            rows[at] = {k: om[k][i] for k in FIELDS} | {"_i": i}
-    times = [start + timedelta(hours=k) for k in range(HOURS)]
+            rows[at] = {k: om[k][i] for k in FIELDS}
+
+    def ending(at: datetime, field: str) -> Any:
+        return rows.get(at + timedelta(hours=1), {}).get(field)        # the value for the hour at..at+1
+
     out = []
     p2 = nea_pct(nea2h)
-    for k, at in enumerate(times):
+    for k in range(HOURS):
+        at = start + timedelta(hours=k)
         srcs: list[int] = []
-        r = rows.get(at)
-        if r is not None:
-            near = [rows.get(at + timedelta(hours=d), {}).get("precipitation_probability") for d in (-1, 0, 1)]
-            vals = [v for v in near if isinstance(v, (int, float))]
-            if vals:
-                srcs.append(round(max(vals)))
+        near = [ending(at + timedelta(hours=d), "precipitation_probability") for d in (-1, 0, 1)]
+        vals = [v for v in near if isinstance(v, (int, float))]
+        if vals:
+            srcs.append(round(max(vals)))
         if p2 is not None and k < 2:
             srcs.append(p2)
-        for s, e, text in nea24:
-            if s <= at < e and (p := nea_pct(text)) is not None:
+        for s0, e0, text in nea24:
+            if s0 <= at < e0 and (p := nea_pct(text)) is not None:
                 srcs.append(p)
         if radar60 is not None and k == 0:
             srcs.append(round(100 * radar60))
-        pct = max(srcs) if srcs else 0
-        temp, rh, wind, ghi = ((r or {}).get(x) for x in ("temperature_2m", "relative_humidity_2m",
-                                                         "wind_speed_10m", "shortwave_radiation"))
+        pct = max(srcs) if srcs else None
+        r = rows.get(at) or {}
+        temp, rh, wind = (r.get(x) for x in ("temperature_2m", "relative_humidity_2m", "wind_speed_10m"))
+        ghi = ending(at, "shortwave_radiation")
         if all(isinstance(v, (int, float)) for v in (temp, rh, wind, ghi)):
             score = drying_score(temp, rh, wind, ghi)
-            label = drying_label(score, pct, at.hour, ghi)
+            label = drying_label(score, pct or 0, at.hour, ghi)
         else:
-            score, label = 0, "rain" if pct >= RAIN_VETO else "-"
+            score, label = 0, "rain" if (pct or 0) >= RAIN_VETO else "-"
         out.append(HourOut(at, pct, label, score))
     return out
 
 
-def laundry_line(hours: list[HourOut], raining_now: bool, eta_min: int | None) -> str:
+def laundry_line(hours: list[HourOut], raining_now: bool, eta_min: int | None, now: datetime | None = None) -> str:
     """One line for the caption: when to hang and when to bring it in (exposed poles)."""
     if not hours:
         return "Laundry: no outlook right now."
@@ -182,21 +189,44 @@ def laundry_line(hours: list[HourOut], raining_now: bool, eta_min: int | None) -
         return "Laundry: raining at home now, keep it in."
     if eta_min is not None and eta_min <= 30:
         return f"Laundry: rain may reach home in ~{eta_min} min, bring it in."
-    good = [h for h in hours if h.drying in ("good", "fair")]
-    rain = next((h for h in hours if h.drying == "rain"), None)
+    now = now or hours[0].start
+    if len(hours) > 1 and hours[0].start + timedelta(hours=1) - now < timedelta(minutes=30):
+        hours = hours[1:]                                  # under 30 min left in this hour: start from the next
+    if all(h.drying == "-" for h in hours):
+        return "Laundry: no drying outlook right now (models not available)."
+
+    def at(h: HourOut) -> str:
+        return "now" if h.start <= now else f"{h.start:%H:%M}"
+
     if hours[0].drying == "night":
         day = next((h for h in hours if h.drying != "night"), None)
         if day is None:
             return "Laundry: night, almost no drying until the morning."
-        if good:
-            return f"Laundry: night now; {good[0].drying} drying from {good[0].start:%H:%M}."
+        if day.drying == "rain":
+            return f"Laundry: night now; rain likely from {day.start:%H:%M} ({day.rain_pct}%)."
+        if day.drying == "-":
+            return "Laundry: night now; no drying outlook for the morning yet."
+        after = hours[hours.index(day):]
+        good = next((h for h in after if h.drying in ("good", "fair")), None)
+        rain = next((h for h in after if h.drying == "rain"), None)
+        if good is not None and (rain is None or good.start < rain.start):
+            return f"Laundry: night now; {good.drying} drying from {good.start:%H:%M}."
         return f"Laundry: night now; slow drying from {day.start:%H:%M} (humid)."
+    good = [h for h in hours if h.drying in ("good", "fair")]
     if not good:
+        rain = next((h for h in hours if h.drying == "rain"), None)
         if rain is not None:
-            return f"Laundry: not a hanging time, rain likely from {rain.start:%H:%M} ({rain.rain_pct}%)."
-        if all(h.drying == "night" for h in hours):
-            return "Laundry: night, almost no drying until the morning."
-        return "Laundry: slow drying for the next 6 h (humid)."
+            return f"Laundry: not a hanging time, rain likely from {at(rain)} ({rain.rain_pct}%)."
+        if hours[0].drying == "slow":
+            run = 1
+            while run < len(hours) and hours[run].drying == "slow":
+                run += 1
+            if run == len(hours):
+                return f"Laundry: slow drying for the next {run} h (humid)."
+            end = hours[run - 1].start + timedelta(hours=1)
+            then = ", then night" if hours[run].drying == "night" else ""
+            return f"Laundry: slow drying until {end:%H:%M} (humid){then}."
+        return "Laundry: almost no drying in the next few hours."
     first = good[0]
     run = [first]
     for h in hours[hours.index(first) + 1:]:
@@ -205,11 +235,15 @@ def laundry_line(hours: list[HourOut], raining_now: bool, eta_min: int | None) -
         run.append(h)
     end = run[-1].start + timedelta(hours=1)
     words = "good" if any(h.drying == "good" for h in run) else "fair"
-    line = f"Laundry: {words} from {first.start:%H:%M} to {end:%H:%M}"
-    if rain is not None and rain.start >= first.start:
+    line = f"Laundry: {words} from {at(first)} to {end:%H:%M}"
+    rain = next((h for h in hours[hours.index(first):] if h.drying == "rain"), None)
+    if rain is not None:
         bring = rain.start - timedelta(minutes=15)
-        line += f", bring in by {bring:%H:%M} (rain {rain.rain_pct}% from {rain.start:%H:%M})"
-    worry = [h for h in run if h.rain_pct >= RAIN_WORRY]
+        if bring <= now:
+            line += f", bring it in now (rain {rain.rain_pct}% from {at(rain)})"
+        else:
+            line += f", bring in by {bring:%H:%M} (rain {rain.rain_pct}% from {rain.start:%H:%M})"
+    worry = [h.rain_pct for h in run if h.rain_pct is not None and h.rain_pct >= RAIN_WORRY]
     if worry and rain is None:
-        line += f", rain worry {max(h.rain_pct for h in worry)}%"
+        line += f", rain worry {max(worry)}%"
     return line + "."

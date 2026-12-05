@@ -88,6 +88,21 @@ NOTE_DROP_RE = re.compile(
     r"deleted|removed|changed|updated|turn(ed)? (on|off)|switch(ed)? (on|off))\b|"
     r"^\W*(ok|okay|sure|got it|here you go|here it is|-)?\W*$", re.IGNORECASE)
 SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+# Words about the rain card: true when the rain tool ran (code sends the card), so not a fake claim.
+# Only the clause is dropped: "I turned on the aircon; the rain map is on its way" keeps its claim
+RAIN_CARD_WORDS_RE = re.compile(r"\b(card|map|gif|animation|radar)\b", re.IGNORECASE)
+CLAUSE_RE = re.compile(r"[;,]\s*|\s+(?:and|but|while)\s+", re.IGNORECASE)
+
+
+def without_rain_card(text: str) -> str:
+    """The text minus the clauses about the rain card, sentence by sentence (sentence ends kept, so
+    "I turned off the aircon. Here is the rain map." still shows its claim)."""
+    out = []
+    for s in SENTENCE_RE.split(text):
+        parts = [c for c in CLAUSE_RE.split(s) if c and c.strip() and not RAIN_CARD_WORDS_RE.search(c)]
+        if parts:
+            out.append(", ".join(p.strip() for p in parts))
+    return "\n".join(out)
 # A sentence about something that is not there or cannot be done
 MISSING_RE = re.compile(r"\b(no|not|none|isn't|aren't|doesn't|don't|cannot|can't|couldn't|nothing)\b", re.IGNORECASE)
 # A write after the card is ready joins it only when the message asks for that kind of change
@@ -248,7 +263,10 @@ async def _loop(llm: LlmClient, messages: list[dict[str, Any]], tools: list[Tool
                 out.tool_calls.append("claim!")
                 out.kind, out.error = "failed", "promise"
                 return
-            if claims(reply.content, tools_ran=had_reads or told) or (
+            checked_text = reply.content
+            if any(name == "rain" for name, _ in out.reads):
+                checked_text = without_rain_card(reply.content)
+            if claims(checked_text, tools_ran=had_reads or told) or (
                     MEMORY_ASK_RE.search(message_text.get()) and ACK_RE.search(reply.content)):
                 # Text that announces an action or a card, without the tool call: no card exists.
                 # No retry: at temperature 0 the model repeats itself (live 2 of 2, eval 0 of 18 rescued)

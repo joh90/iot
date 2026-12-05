@@ -21,6 +21,8 @@ from iotbot.outside import radar
 
 STEP_MIN = 5
 MAX_KMH = 60.0                    # faster than this is a bad match, not weather
+MIN_PAIRS = 2                     # one frame pair alone (a run of 3 after a gap) cannot show agreement
+AGREE_PX = 1.5                    # px per 5 min: pairs this close to the median agree
 MIN_RAIN_PX = 150                 # too little rain on both frames to see motion
 PAIR_LAGS = (2, 3)                # frames apart (10 and 15 min)
 COVER = 0.02                      # rain "at home": at least 2% of the disc (~18 px, ~1.5 km2) at RAIN_LEVEL+
@@ -70,11 +72,16 @@ def motion(frames: list[np.ndarray]) -> Motion:
             v = _shift(frames[i], frames[i + lag], lag)
             if v is not None:
                 found.append((v[0] / lag, v[1] / lag))
-    if not found:
+    if len(found) < MIN_PAIRS:
         return STILL
     dx = float(np.median([v[0] for v in found]))
     dy = float(np.median([v[1] for v in found]))
-    return Motion(dx, dy, len(found))
+    # Agreement: most pairs must point the same way (unrelated speckle gives scattered vectors),
+    # and the speed is capped as a whole, not per axis (a square search reaches ~82 km/h diagonally)
+    near = sum(1 for x, y in found if math.hypot(x - dx, y - dy) <= AGREE_PX)
+    if near * 2 < len(found) or math.hypot(dx, dy) * radar.KM_PER_PX * 60 / STEP_MIN > MAX_KMH:
+        return STILL
+    return Motion(dx, dy, near)
 
 
 def _shift(a: np.ndarray, b: np.ndarray, lag: int) -> tuple[int, int] | None:

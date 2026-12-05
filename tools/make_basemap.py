@@ -70,7 +70,7 @@ def main() -> None:
     d = ImageDraw.Draw(mask)
     for pts in ways:
         if len(pts) > 1:
-            d.line(pts, fill=0, width=2)
+            d.line(pts, fill=0, width=2 * rainmap.U)          # the flood barrier
     for lat, lon in SEA_SEEDS:
         x, y = (round(v) for v in xy(lat, lon))
         if 0 <= x < w and 0 <= y < h and mask.getpixel((x, y)) == 255:
@@ -82,19 +82,23 @@ def main() -> None:
         x, y = (round(v) for v in xy(lat, lon))
         if 0 <= x < w and 0 <= y < h and fill.getpixel((x, y)) != rainmap.LAND:
             sys.exit(f"land check {lat},{lon} came out as sea: a seed or a coastline gap floods the land")
-    lines = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    ld = ImageDraw.Draw(lines)
+    # Coastline drawn at 2x and shrunk: smooth (anti-aliased) edges, which ImageDraw lines lack
+    ss = 2
+    big = Image.new("RGBA", (w * ss, h * ss), (*rainmap.INK, 0))
+    bd = ImageDraw.Draw(big)
     for pts in ways:
         if len(pts) > 1:
-            ld.line(pts, fill=(*rainmap.INK, 255), width=1)
-    font = rainmap._font(12)
+            bd.line([(x * ss, y * ss) for x, y in pts], fill=(*rainmap.INK, 255), width=ss * rainmap.U, joint="curve")
+    lines = big.resize((w, h), Image.Resampling.LANCZOS)
+    ld = ImageDraw.Draw(lines)
+    font = rainmap._font(12 * rainmap.U)
     for name, lat, lon in PLACES:
         x, y = xy(lat, lon)
         if 0 <= x < w and 0 <= y < h:
-            ld.text((x, y), name, font=font, fill=(*rainmap.INK, 255), anchor="mm", stroke_width=2,
+            ld.text((x, y), name, font=font, fill=(*rainmap.INK, 255), anchor="mm", stroke_width=2 * rainmap.U,
                     stroke_fill=(*rainmap.WHITE, 255))
-    ld.text((w - 6, h - 6), "(c) OpenStreetMap", font=rainmap._font(10), fill=(*rainmap.INK, 255), anchor="rs",
-            stroke_width=2, stroke_fill=(*rainmap.WHITE, 255))
+    ld.text((w - 6 * rainmap.U, h - 6 * rainmap.U), "(c) OpenStreetMap", font=rainmap._font(10 * rainmap.U),
+            fill=(*rainmap.INK, 255), anchor="rs", stroke_width=2 * rainmap.U, stroke_fill=(*rainmap.WHITE, 255))
     OUT.mkdir(parents=True, exist_ok=True)
     fill.save(OUT / "basemap_fill.png", optimize=True)
     lines.save(OUT / "basemap_lines.png", optimize=True)

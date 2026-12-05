@@ -7,6 +7,7 @@ them. Asked about outside only: never added to aircon replies (PLAN "Outside").
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -18,6 +19,7 @@ from iotbot.result import Actor
 if TYPE_CHECKING:
     from iotbot.outside.rain import Rain  # numpy + Pillow: only imported when RAIN=on
 
+SUMMARY_TIMEOUT_S = 8.0           # the rain tool: the caption must come back well inside the 20 s turn
 PART_HELP = ("now = temperature and rain now; forecast_2h; forecast_24h = today by period; outlook_4day; "
              "air = AQI, PSI, PM2.5 and NEA's advice; rain; lightning (10 km, last 30 min); uv; heat = heat "
              "stress (WBGT); wind; humidity")
@@ -62,8 +64,13 @@ class RainTools:
             {"type": "object", "properties": {}}, run=self._run)]
 
     async def _run(self, args: dict[str, Any]) -> dict[str, Any]:
-        card = await self.rain.card()
-        return {"card": card.summary,
+        # The caption only: fast, inside the turn's time limit. The bot builds and sends the card itself.
+        try:
+            async with asyncio.timeout(SUMMARY_TIMEOUT_S):
+                summary = await self.rain.summary()
+        except TimeoutError:
+            summary = "(the card is still being made)"
+        return {"card": summary,
                 "note": "The person gets this card as a picture right after your reply. Do not repeat it; "
                         "answer only what else they asked, or reply in a few words."}
 

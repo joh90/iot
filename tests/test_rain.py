@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import io
+import shutil
+import subprocess
 import json
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -132,6 +134,30 @@ def test_rain_coming_from_the_west_gives_an_eta_and_a_chance():
     assert dry.p30 == dry.p60 == 0 and dry.nearest_km is None and dry.eta_min is None
 
 
+def test_an_approaching_blob_gets_the_right_eta_and_a_receding_one_none():
+    home = (240.0, 240.0)
+    # 3 px per 5 min eastward; newest edge at x=203, the 5 km ring (~17 px) at x=223: ~7 steps, 2% cover by ~8
+    coming = nowcast.nowcast([blob(170 + 3 * i, 240, r=15) for i in range(7)], home, 5.0)
+    assert coming.motion.dx == pytest.approx(3) and coming.motion.dy == pytest.approx(0)
+    assert coming.eta_min == 40                                        # minutes, not steps
+    assert 0 < coming.p30 <= coming.p60 <= 1
+    going = nowcast.nowcast([blob(170 - 3 * i, 240, r=15) for i in range(7)], home, 5.0)
+    assert going.motion.dx == pytest.approx(-3)
+    assert going.eta_min is None and going.p30 == going.p60 == 0      # moving away: no rain at home
+
+
+def test_unrelated_speckle_gives_no_motion():
+    rng = np.random.default_rng(3)
+    frames = []
+    for _ in range(7):
+        lv = np.zeros((radar.SIZE, radar.SIZE), dtype=np.uint8)
+        idx = rng.integers(0, radar.SIZE, size=(400, 2))
+        lv[idx[:, 0], idx[:, 1]] = rng.integers(1, 6, size=400)
+        frames.append(lv)
+    assert nowcast.motion(frames) is nowcast.STILL
+    assert nowcast.motion([blob(150, 240, r=15), blob(153, 240, r=15), blob(156, 240, r=15)]) is nowcast.STILL
+
+
 def test_shifted_moves_and_fills_with_dry():
     a = np.zeros((radar.SIZE, radar.SIZE), np.uint8)
     a[100, 100] = 5
@@ -160,12 +186,53 @@ def test_gif_has_every_frame_holds_and_a_fixed_palette():
     im = Image.open(io.BytesIO(g))
     assert im.format == "GIF" and im.size == (rainmap.MAP_W, rainmap.MAP_H + rainmap.STRIP_H)
     assert im.n_frames == 13 + (rainmap.HOLD - 1) + 6 + (rainmap.HOLD - 1)
-    assert len(g) < 1_000_000
+    assert len(g) < 3_000_000
+    pal = {tuple(c) for c in rainmap.PALETTE}
+    for k in range(im.n_frames):
+        im.seek(k)
+        assert im.info["duration"] == rainmap.FRAME_MS
+        assert {c for _, c in im.convert("RGB").getcolors(4096)} <= pal
+    im.seek(12)                                                   # the newest frame: the blob centre in NEA colours
+    x = round((212 - radar.ISLAND[0]) * rainmap.SCALE + rainmap.SCALE / 2)
+    y = round((250 - radar.ISLAND[1]) * rainmap.SCALE + rainmap.SCALE / 2)
+    assert im.convert("RGB").getpixel((x, y)) == radar.LEGEND[18 - 1]                # blob() is level 18
     still = rainmap.gif(rainmap.load_base(), obs[-1:], [], (240, 250), 5.0, [], "Next 6 h")
     assert Image.open(io.BytesIO(still)).n_frames == rainmap.HOLD
 
 
 # ---- outlook and drying -----------------------------------------------------------------
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+async def test_the_card_is_an_mp4_telegram_keeps_sharp(tmp_path):
+    clock = Clock(AT.timestamp())
+    r, _ = make_rain(tmp_path, series(datetime(2026, 10, 15, 2, 20, tzinfo=SGT), 13), clock)
+    r.ffmpeg = shutil.which("ffmpeg")
+    await r.warm()
+    card = await r.card()
+    assert card.filename == "rain.mp4" and card.gif[4:8] == b"ftyp"            # an MP4, not Telegram's GIF path
+    info = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height,nb_frames,"
+                           "pix_fmt", "-of", "csv=p=0", "-"], input=card.gif, capture_output=True, check=True)
+    codec, w, h, pix, n = info.stdout.decode().strip().split(",")
+    assert codec == "h264" and pix == "yuv420p" and int(w) % 2 == 0 and int(h) % 2 == 0
+    assert int(w) >= rainmap.MAP_W and int(n) == 13 + (rainmap.HOLD - 1) + 6 + (rainmap.HOLD - 1)
+    for broken in ("/nonexistent/ffmpeg", shutil.which("false")):               # missing, or dies mid-stream
+        r.ffmpeg = broken
+        r._last = r._gif_cache = None
+        card = await r.card()
+        assert card.filename == "rain.gif" and Image.open(io.BytesIO(card.gif)).size[0] == -(-rainmap.MAP_W // 3)
+
+
+def test_rain_is_enlarged_as_smooth_contours_not_blocks():
+    lv = blob(200, 250, r=12)
+    smooth = rainmap.smooth_levels(lv)
+    crop = lv[radar.ISLAND[1]:radar.ISLAND[3], radar.ISLAND[0]:radar.ISLAND[2]]
+    blocks = np.repeat(np.repeat(crop, rainmap.SCALE, axis=0), rainmap.SCALE, axis=1)
+    assert smooth.shape == blocks.shape == (rainmap.MAP_H, rainmap.MAP_W)
+    assert abs(int((smooth > 0).sum()) - int((blocks > 0).sum())) < 0.1 * int((blocks > 0).sum())   # same area
+    assert (smooth != blocks).any()                               # but not the staircase
+    assert set(np.unique(smooth)) <= {0, *map(int, np.unique(crop))}   # only the levels that were there
+    assert not rainmap.smooth_levels(np.zeros_like(lv)).any()
+
 
 def om_hours(start: datetime, probs: list[int], rh: float = 65, wind: float = 12, ghi: float = 600):
     times = [(start + timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M") for i in range(len(probs))]
@@ -200,8 +267,9 @@ def test_blend_takes_the_most_worried_source_per_hour():
     hours = outlook.blend(now, om, "Cloudy", nea24, 0.05)
     assert [h.start.hour for h in hours] == [10, 11, 12, 13, 14, 15]
     assert hours[0].rain_pct == 15                                         # NEA 2 h "Cloudy" beats 10% and radar 5%
-    assert hours[2].rain_pct == 65                                         # afternoon "Thundery Showers"
-    assert hours[3].rain_pct == 70                                         # model neighbour 70% at 14:00
+    # Open-Meteo's row stamped 14:00 is the hour 13-14 (preceding hour): it counts for blocks 12, 13 and 14
+    assert hours[2].rain_pct == 70 and hours[3].rain_pct == 70 and hours[4].rain_pct == 70
+    assert hours[5].rain_pct == 65                                         # 15:00 block: "Thundery Showers" again
     assert hours[0].drying == "good" and hours[2].drying == "rain"
     assert outlook.blend(now, None, None, [], None)[0].drying == "-"       # nothing known: no drying claim
 
@@ -211,7 +279,7 @@ def test_laundry_line_gives_a_window_and_a_bring_in_time():
     h = [outlook.HourOut(now + timedelta(hours=i), p, d, 70) for i, (p, d) in
          enumerate([(10, "good"), (15, "good"), (20, "fair"), (60, "rain"), (40, "fair"), (20, "night")])]
     line = outlook.laundry_line(h, False, None)
-    assert line == "Laundry: good from 09:00 to 12:00, bring in by 11:45 (rain 60% from 12:00)."
+    assert line == "Laundry: good from now to 12:00, bring in by 11:45 (rain 60% from 12:00)."
     assert outlook.laundry_line(h, True, None) == "Laundry: raining at home now, keep it in."
     assert "in ~15 min" in outlook.laundry_line(h, False, 15)
     nights = [outlook.HourOut(now + timedelta(hours=i), 5, "night", 2) for i in range(6)]
@@ -223,6 +291,31 @@ def test_laundry_line_gives_a_window_and_a_bring_in_time():
     wet = [outlook.HourOut(now + timedelta(hours=i), 70, "rain", 50) for i in range(6)]
     assert "not a hanging time" in outlook.laundry_line(wet, False, None)
     assert outlook.laundry_line([], False, None) == "Laundry: no outlook right now."
+
+
+def test_laundry_line_edge_cases():
+    t = datetime(2026, 12, 5, 9, 0, tzinfo=SGT)
+
+    def hrs(*spec, start=t):
+        return [outlook.HourOut(start + timedelta(hours=i), p, d, 50) for i, (p, d) in enumerate(spec)]
+
+    # Night, then rain before any drying hour: say rain, never "slow drying"
+    assert outlook.laundry_line(hrs((5, "night"), (5, "night"), (70, "rain"), (20, "good")), False, None) == \
+        "Laundry: night now; rain likely from 11:00 (70%)."
+    # Rain before the window and again after it: the bring-in time is for the second spell
+    assert outlook.laundry_line(hrs((60, "rain"), (10, "good"), (10, "good"), (65, "rain")), False, None) == \
+        "Laundry: good from 10:00 to 12:00, bring in by 11:45 (rain 65% from 12:00)."
+    # 20 min left in this hour: start from the next one
+    h = hrs((10, "good"), (10, "good"), (60, "rain"), start=datetime(2026, 12, 5, 11, 0, tzinfo=SGT))
+    assert outlook.laundry_line(h, False, None, datetime(2026, 12, 5, 11, 40, tzinfo=SGT)) == \
+        "Laundry: good from 12:00 to 13:00, bring in by 12:45 (rain 60% from 13:00)."
+    # No model data at all, or slow hours then night: no "slow for 6 h" claim
+    assert outlook.laundry_line(hrs((None, "-"), (None, "-")), False, None) == \
+        "Laundry: no drying outlook right now (models not available)."
+    late = datetime(2026, 12, 5, 17, 0, tzinfo=SGT)
+    assert outlook.laundry_line(hrs((10, "slow"), (10, "slow"), (5, "night"), start=late), False, None) == \
+        "Laundry: slow drying until 19:00 (humid), then night."
+    assert outlook.blend(t, None, None, [], None)[0].rain_pct is None                  # nothing known: no 0%
 
 
 async def test_open_meteo_caches_and_serves_stale_when_down():
@@ -317,6 +410,7 @@ def make_rain(tmp_path, frames: dict[datetime, bytes], clock: Clock, om=None, ke
     meteo = outlook.OpenMeteo(httpx.AsyncClient(transport=httpx.MockTransport(om_handler)), clock=clock)
     r = Rain(nea, out, RadarArchive(tmp_path / "radar", SGT), JsonlLog(tmp_path / "logs", "radar"),
              "Asia/Singapore", meteo=meteo, clock=clock)
+    r.ffmpeg = None                                     # GIF in tests: fast and needs no ffmpeg (see the MP4 test)
     return r, srv
 
 
@@ -338,9 +432,11 @@ async def test_recorder_warms_up_ticks_saves_and_logs(tmp_path):
     assert await r.tick() is True and srv.calls.count("image") == 14             # nothing new: no download
     assert r.status().startswith("Radar: last frame 02:20 (1 min ago), 13 in memory")
     logs = [json.loads(x) for x in (tmp_path / "logs").glob("radar-*.jsonl").__next__().read_text().splitlines()]
-    kinds = [x["kind"] for x in logs]
-    assert kinds.count("frame") == 1 and kinds.count("outlook") == 1
-    assert logs[0]["p30"] >= 0 and "dx" in logs[0] and logs[0]["frames"] == 7
+    full = [x for x in logs if x["kind"] == "frame" and not x.get("filled")]
+    filled = [x for x in logs if x.get("filled")]                               # the warm-start frames: truth only
+    assert len(full) == 1 and len(filled) == 13 and [x["kind"] for x in logs].count("outlook") == 1
+    assert full[0]["p30"] >= 0 and "dx" in full[0] and full[0]["frames"] == 7
+    assert all("p30" not in x and "cover" in x for x in filled)
     assert srv.keys and all(k is None for k in srv.keys)                         # keyless by default
 
 
@@ -375,8 +471,12 @@ async def test_a_card_waits_for_the_new_frames_nowcast(tmp_path):
     clock = Clock(AT.timestamp())
     r, _ = make_rain(tmp_path, series(datetime(2026, 10, 15, 2, 20, tzinfo=SGT), 13), clock)
     await r.warm()
+    await r._render_task
+    ready = r._ready[1]
     at, r.nc_at = r.nc_at, None                                  # a new frame is in, its nowcast still running
     await r._work.acquire()
+    assert await r.card() is ready                               # busy: the last finished card, at once
+    r._ready = None                                              # nothing finished yet (just started)
     task = asyncio.create_task(r.card())
     await asyncio.sleep(0)
     assert not task.done()                                       # waits instead of building without a forecast
@@ -385,6 +485,28 @@ async def test_a_card_waits_for_the_new_frames_nowcast(tmp_path):
     assert "Next 30 min: " in (await task).caption
     r._last, r.nc_at = None, None                                # the nowcast failed: say so plainly
     assert "radar forecast updating" in (await r.card()).caption
+
+
+async def test_the_gif_is_built_in_the_background_and_reused(tmp_path):
+    clock = Clock(AT.timestamp())
+    r, _ = make_rain(tmp_path, series(datetime(2026, 10, 15, 2, 20, tzinfo=SGT), 13), clock)
+    await r.warm()
+    assert r._render_task is not None
+    await r._render_task
+    built = r._gif_cache[1]
+    assert (await r.card()).gif is built                         # /rain waits only for the caption
+    assert (await r.summary()).startswith("Rain map 02:20")
+
+
+async def test_a_full_disk_does_not_lose_frames(tmp_path):
+    clock = Clock(AT.timestamp())
+    r, _ = make_rain(tmp_path, series(datetime(2026, 10, 15, 2, 20, tzinfo=SGT), 13), clock)
+
+    def full(*a):
+        raise OSError(28, "No space left on device")
+    r.archive.save = full
+    await r.warm()
+    assert len(r.frames) == 13 and r.nc is not None
 
 
 async def test_stale_gauges_and_old_frames_are_left_out(tmp_path):
@@ -453,9 +575,23 @@ def test_rain_settings_are_checked_and_private(tmp_path):
 
 # ---- /rain and chat ----------------------------------------------------------------------
 
-def test_rain_rule_replaces_the_weather_rule_only_when_on():
+def test_rain_rule_replaces_the_weather_rule_only_when_on(tmp_path):
     from iotbot.llm import assistant as asst
+    from tests.test_ac_service import make_ctx
     assert asst.OUTSIDE_RULE in asst.RULES and asst.RAIN_RULE not in asst.RULES
+    a = make_ctx(tmp_path).assistant
+    a.rain_card = True
+    assert asst.RAIN_RULE in a.system_prompt() and asst.OUTSIDE_RULE not in a.system_prompt()
+    a.rain_card = False
+    assert asst.OUTSIDE_RULE in a.system_prompt() and asst.RAIN_RULE not in a.system_prompt()
+
+
+def test_the_promise_net_needs_delivery_words():
+    from iotbot.bot.chat import RAIN_PROMISE_RE
+    for said in ("The rain card will come right after my reply.", "Here's the rain map.", "Sending the rain card now."):
+        assert RAIN_PROMISE_RE.search(said), said
+    for said in ("The rain map shows the east is wet.", "Ask /rain for the rain map anytime", "The aircon is on."):
+        assert not RAIN_PROMISE_RE.search(said), said
 
 
 async def test_rain_command_sends_the_gif_and_reuses_the_file_id(tmp_path):
@@ -507,6 +643,79 @@ async def test_a_weather_question_gets_the_card_and_drops_the_models_numbers(tmp
     await hd.on_text(u, tg_context(ctx))
     assert u.effective_message.reply_animation.await_count == 1
     assert not u.effective_message.reply_text.await_count                        # the model's "90%" never goes out
+    seen = ctx.assistant.chats[111].exchanges[-1][-1]["content"]
+    assert seen.startswith("(sent the rain card") and "90%" not in seen          # history = what was shown
+
+
+async def rain_chat(tmp_path, replies, text):
+    from iotbot.bot import handlers as hd
+    from iotbot.llm.world import RainTools
+    from tests.test_ac_service import make_ctx
+    from tests.test_chat import say, tg_context
+    from tests.test_llm import FakeServer
+
+    ctx = make_ctx(tmp_path)
+    ctx.rain, _ = make_rain(tmp_path, series(datetime(2026, 10, 15, 2, 20, tzinfo=SGT), 13), Clock(AT.timestamp()))
+    await ctx.rain.warm()
+    ctx.assistant.providers = [p for p in ctx.assistant.providers if getattr(p, "__self__", None).__class__.__name__
+                               != "RainTools"]
+    ctx.assistant.add_tools(RainTools(ctx.rain).tools)
+    ctx.assistant.llm = FakeServer(replies).client()
+    u = say(text)
+    u.effective_message.reply_animation = AsyncMock(return_value=SimpleNamespace(animation=None))
+    u.effective_message.get_bot = lambda: SimpleNamespace(send_chat_action=AsyncMock())
+    u.effective_message.chat_id = 111
+    await hd.on_text(u, tg_context(ctx))
+    return u
+
+
+async def test_a_short_reply_about_the_card_is_not_a_fake_claim(tmp_path):
+    from tests.test_llm import call, completion
+    u = await rain_chat(tmp_path, [completion(calls=[call("rain", {})]), completion("Here's the rain card below.")],
+                        "is it raining?")
+    assert u.effective_message.reply_animation.await_count == 1
+    assert not any("Nothing was changed" in str(c) for c in u.effective_message.reply_text.call_args_list)
+
+
+def test_only_the_rain_card_clauses_are_forgiven():
+    from iotbot.llm import loop
+    for fake in ("I've turned off the aircon. Here's the rain map.", "Office aircon turned off. Rain card below.",
+                 "Bedroom aircon: set to 23.", "Office aircon - turned off.",
+                 "I have turned on the bedroom aircon; the rain map is on its way."):
+        assert loop.claims(loop.without_rain_card(fake)), fake
+    for fine in ("Here's the rain card below.", "The rain card is below, and it looks dry."):
+        assert not loop.claims(loop.without_rain_card(fine)), fine
+
+
+async def test_a_fake_action_next_to_the_rain_card_is_still_caught(tmp_path):
+    from tests.test_llm import call, completion
+    u = await rain_chat(tmp_path, [completion(calls=[call("rain", {})]),
+                                   completion("I have turned on the office aircon; the rain map is on its way.")],
+                        "turn on the aircon, is it raining?")
+    said = " ".join(str(c) for c in u.effective_message.reply_text.call_args_list)
+    assert "Nothing was changed" in said and "turned on" not in said
+
+
+async def test_a_change_and_a_rain_question_get_both_cards(tmp_path):
+    from tests.test_llm import call, completion
+    u = await rain_chat(tmp_path, [completion(calls=[call("rain", {}), call("set_device", {"device": "office_ac",
+                                                                                         "power": True})]),
+                                   completion("Ready to turn it on.")], "turn on the office aircon, will it rain?")
+    assert u.effective_message.reply_animation.await_count == 1
+    assert any("office_ac" in str(c).lower() for c in u.effective_message.reply_text.call_args_list)  # the action card
+
+
+async def test_a_failed_upload_still_sends_the_numbers(tmp_path):
+    from telegram.error import BadRequest
+    from tests.test_llm import call, completion
+    from iotbot.bot import raincard
+    r, _ = make_rain(tmp_path, series(datetime(2026, 10, 15, 2, 20, tzinfo=SGT), 13), Clock(AT.timestamp()))
+    await r.warm()
+    msg = SimpleNamespace(chat_id=1, get_bot=lambda: SimpleNamespace(send_chat_action=AsyncMock()),
+                          reply_animation=AsyncMock(side_effect=BadRequest("too big")), reply_text=AsyncMock())
+    assert await raincard.send(msg, r) is True
+    assert msg.reply_text.call_args[0][0].startswith("Rain map 02:20")
+    del call, completion
 
 
 # ---- calibration --------------------------------------------------------------------------
@@ -569,6 +778,21 @@ def test_packaged_calibration_ships_and_makes_sense(tmp_path):
         close = calibrate.apply(c[lead], calibrate.row(0.3, False, 0.01, 4.0))    # rain 4 km out
         wet = calibrate.apply(c[lead], calibrate.row(0.95, True, 0.6, 0.0))       # raining at home
         assert dry < 0.1 and dry < close < wet and wet > 0.6
+
+
+def test_refit_keeps_one_row_per_frame_and_60_never_below_30(tmp_path):
+    from iotbot.outside import calibrate
+    rows = frame_rows(3000, AT)
+    dup = [dict(r, filled=True) for r in rows[::7]]
+    for r in dup:
+        r.pop("p30"), r.pop("p60")
+    fit = calibrate.refit(sorted(rows + dup, key=lambda r: r["at"]), nowcast.COVER)
+    assert fit is not None and fit["rows"] == calibrate.refit(rows, nowcast.COVER)["rows"]
+    r, _ = make_rain(tmp_path, {}, Clock(AT.timestamp()))
+    r.calibration = {"p30": [0, 5, 0, 0, 0], "p60": [-3, 0, 0, 0, 0]}          # a fit that would say 60 < 30
+    nc = nowcast.Nowcast(0.0, 0, nowcast.STILL, 0.9, 0.9, False, 3.0, 90.0, 10)
+    c30, c60 = r.chances(nc)
+    assert c60 >= c30 > 0.9
 
 
 async def test_rain_refits_from_its_own_log(tmp_path):

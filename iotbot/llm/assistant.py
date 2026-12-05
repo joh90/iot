@@ -438,6 +438,17 @@ class Assistant:
             return []
         return [m for ex in chat.exchanges for m in ex]
 
+    def replace_last_reply(self, user_id: int, text: str) -> None:
+        """The last answer was not shown (the rain card went out in its place): keep what the person
+        actually saw in the history, so the model does not build on words nobody read."""
+        chat = self.chats.get(user_id)
+        if not chat or not chat.exchanges:
+            return
+        for m in reversed(chat.exchanges[-1]):
+            if m.get("role") == "assistant" and m.get("content") and not m.get("tool_calls"):
+                m["content"] = text
+                return
+
     def _keep(self, user_id: int, messages: list[dict[str, Any]]) -> None:
         chat = self.chats.get(user_id)
         if chat is None or self._clock() - chat.last > CONTEXT_IDLE_S:

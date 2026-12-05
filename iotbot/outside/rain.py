@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import shutil
+import subprocess
 import time
 import zipfile
 from collections import deque
@@ -23,6 +24,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -56,8 +58,9 @@ CREDIT = ("Data: data.gov.sg (Singapore Open Data Licence), Open-Meteo.com (CC B
 class Card:
     gif: bytes | None
     caption: str
-    key: str                       # hash of GIF + caption: the same key reuses the Telegram file_id
+    key: str                       # hash of the animation + caption: the same key reuses the Telegram file_id
     summary: str = ""              # the caption without the credit line (what the chat tool returns)
+    filename: str = "rain.mp4"     # rain.mp4 (ffmpeg) or rain.gif (fallback)
 
 
 class RadarArchive:
@@ -192,7 +195,11 @@ class Rain:
         self._base: rainmap.Base | None = None
         self._tidied: date | None = None
         self._outlook_logged: datetime | None = None
-        self._last: tuple[float, datetime | None, Card] | None = None
+        self._last: tuple[float, tuple, Card] | None = None
+        self._gif_cache: tuple[tuple, bytes] | None = None
+        self._render_task: asyncio.Task | None = None
+        self._ready: tuple[float, Card] | None = None     # the last finished card, served during a build
+        self.ffmpeg = shutil.which("ffmpeg")       # None: GIF (Telegram shrinks those, see rainmap.mp4)
         # One heavy job at a time (nowcast or card GIF, each up to ~50 MB on the Pi), and a card
         # asked for while the new frame's nowcast runs waits for it instead of leaving it out
         self._work = asyncio.Lock()
@@ -210,10 +217,13 @@ class Rain:
             self._task = asyncio.create_task(self._run())
 
     async def stop(self) -> None:
-        if self._task is not None:
+        if self._task is not None:                 # the recorder first: it is what starts render tasks
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
             self._task = None
+        if self._render_task is not None:
+            self._render_task.cancel()
+            await asyncio.gather(self._render_task, return_exceptions=True)
         await self.meteo.aclose()
 
     async def _run(self) -> None:
@@ -350,9 +360,26 @@ class Rain:
             return False
         if self.frames and at <= self.frames[-1][0]:
             return True
-        await asyncio.to_thread(self.archive.save, at, png)
         self._add(at, levels)
+        try:
+            await asyncio.to_thread(self.archive.save, at, png)
+        except OSError as e:                       # disk full: the map keeps working from memory
+            logger.warning("Radar frame %s not archived: %s", at, e)
+        if not log:
+            await self._log_filled(at, levels)
         return True
+
+    async def _log_filled(self, at: datetime, levels: np.ndarray) -> None:
+        """A frame fetched late (gap fill, warm start) gets no nowcast, but its rain at home is still
+        the truth for the forecasts before it: log that much so the refit can use them."""
+        home = await self.home_px()
+        if home is None:
+            return
+        vals = levels[radar.disc(*home, self.radius_km)]
+        cover = float((vals >= radar.RAIN_LEVEL).mean()) if vals.size else 0.0
+        await self.log.append_async({"kind": "frame", "at": at.isoformat(), "cover": round(cover, 4),
+                                     "level": int(vals.max()) if vals.size else 0,
+                                     "persist": cover >= nowcast.COVER, "filled": True})
 
     @staticmethod
     def _decode(png: bytes) -> np.ndarray:
@@ -376,7 +403,9 @@ class Rain:
         c = self.calibration or {}
         p30 = calibrate.apply(c.get("p30"), calibrate.row(nc.p30, nc.persist, nc.now_cover, nc.nearest_km))
         p60 = calibrate.apply(c.get("p60"), calibrate.row(nc.p60, nc.persist, nc.now_cover, nc.nearest_km))
-        return (nc.p30 if p30 is None else p30), (nc.p60 if p60 is None else p60)
+        c30 = nc.p30 if p30 is None else p30
+        c60 = nc.p60 if p60 is None else p60
+        return c30, max(c60, c30)                  # the 60 min window holds the first 30
 
     async def refit(self) -> bool:
         """Monthly: refit the calibration from the last two months of frame rows (the Pi's own
@@ -427,6 +456,7 @@ class Rain:
         async with self._work:
             nc = await asyncio.to_thread(nowcast.nowcast, [lv for _, lv in run], home, self.radius_km)
             self.nc, self.nc_at = nc, run[-1][0]
+        self._prerender_soon()
         if log:
             at = run[-1][0]
             await self.log.append_async({
@@ -457,8 +487,8 @@ class Rain:
         nea2h = await self._nea2h()
         nea24 = await self._nea24()
         r60 = None
-        if self.nc is not None:
-            r60 = max(self.chances(self.nc)) if self._fresh() else None
+        if self.nc is not None and self.frames and self.nc_at == self.frames[-1][0] and self._fresh():
+            r60 = self.chances(self.nc)[1]
         return outlook.blend(now, om, nea2h, nea24, r60), nea2h, om_at
 
     def _fresh(self) -> bool:
@@ -543,38 +573,53 @@ class Rain:
         return f"{r}: {dry}, {where}{move}"
 
     async def card(self) -> Card:
-        """The card; one built in the last CARD_REUSE_S for the same frame is reused (the chat tool
-        builds it, then the reply sends the same one)."""
+        """The card with its animation. It is built in the background after each new frame (about
+        20 s on a Pi 3 at the sharp size). Asked while that build runs, the last finished card goes
+        out at once instead (at most one frame older, and it says its own time)."""
+        ready = self._ready
+        if self._work.locked() and ready is not None and self._clock() - ready[0] < STALE_S:
+            return ready[1]
         async with self._work:
-            return await self._card()
+            card = await self._card()
+            if not self._caption_updating(card):
+                self._ready = (self._clock(), card)
+            return card
 
-    async def _card(self) -> Card:
+    async def summary(self) -> str:
+        """The caption alone, for the chat tool: fast, no GIF and no waiting on the background build."""
+        return (await self._caption())[0]
+
+    async def _caption(self) -> tuple[str, dict[str, Any]]:
+        """(summary, what the GIF needs). The nowcast is used only if it was run on the newest frame."""
         newest = self.frames[-1][0] if self.frames else None
-        if self._last is not None:
-            at, frame, last = self._last
-            if self._clock() - at < CARD_REUSE_S and frame == newest:
-                return last
         frames = [f for f in self.frames if newest and (newest - f[0]).total_seconds() <= WINDOW_S]
-        # the nowcast of an older frame (the new one is still being worked on): no forecast this time
-        nc = self.nc if self.nc_at == newest else None
+        nc = self.nc if (self.nc is not None and self.nc_at == newest) else None
         fresh = self._fresh()
         hours, nea2h, om_at = await self._outlook()
         gauges = await self._gauges()
         now = self.now()
+        predicted = nc.frames if (nc is not None and fresh) else []
         lines = []
         if frames:
-            age = (now - frames[-1][0]).total_seconds()
+            age = int((now - frames[-1][0]).total_seconds() // 60)
             head = f"Rain map {frames[-1][0]:%H:%M}"
-            head += " (last hour + 30 min forecast, rough)" if fresh else f" (radar {int(age // 60)} min old, NEA late)"
+            if not fresh:
+                head += f" (radar {age} min old, NEA late)"
+            elif predicted:
+                head += " (last hour + 30 min forecast, rough)"
+            else:
+                head += " (last hour)"
+            now_label = "now" if fresh else f"{age} min old"
         else:
             head = f"Rain {now:%H:%M} (no radar right now)"
+            now_label = ""
         updating = bool(frames) and nc is None and self._home is not None
         lines += [head, "", self._home_line(nc, fresh, updating=updating)]
         p2 = outlook.nea_pct(nea2h)
         if nc is not None and fresh:
             c30, c60 = self.chances(nc)
             p30 = max(c30, nea_window(p2, 30))
-            p60 = max(c60, nea_window(p2, 60))
+            p60 = max(c60, nea_window(p2, 60), p30)
             lines.append(f"Next 30 min: {round(100 * p30)}%  Next 60 min: {round(100 * p60)}% (rough)")
             if nc.eta_min and nc.now_cover < nowcast.COVER:
                 lines.append(f"Radar: rain may reach home in ~{nc.eta_min} min")
@@ -583,24 +628,73 @@ class Rain:
         if gauges:
             lines.append(gauges)
         lines += ["", outlook.laundry_line(hours, bool(nc and fresh and nc.persist),
-                                           nc.eta_min if nc is not None and fresh else None)]
+                                           nc.eta_min if nc is not None and fresh else None, now)]
         if not om_at:
             lines.append("6 h outlook: models not available, NEA text only")
-        summary = "\n".join(lines)
+        parts = {"newest": newest, "nc_at": self.nc_at if nc is not None else None, "frames": frames,
+                 "predicted": predicted, "hours": hours, "now_label": now_label, "updating": updating}
+        return "\n".join(lines), parts
+
+    async def _card(self) -> Card:
+        summary, parts = await self._caption()
+        reuse = (parts["newest"], parts["nc_at"])
+        if self._last is not None:
+            at, key, last = self._last
+            if self._clock() - at < CARD_REUSE_S and key == reuse:
+                return last
         caption = summary + "\n\n" + CREDIT
-        gif = None
-        home = await self.home_px()
-        if frames and home is not None:
-            gif = await asyncio.to_thread(self._gif, frames, nc.frames if (nc and fresh) else [], home, hours)
+        gif = await self._gif_for(parts)
         key = hashlib.sha256((gif or b"") + caption.encode()).hexdigest()[:20]     # same bytes = same file_id
-        card = Card(gif, caption, key, summary)
-        self._last = (self._clock(), newest, card)
+        card = Card(gif, caption, key, summary, "rain.gif" if gif and gif[:4] == b"GIF8" else "rain.mp4")
+        if not parts["updating"]:                  # "ask again in a minute" must not be served for a minute
+            self._last = (self._clock(), reuse, card)
         return card
 
+    @staticmethod
+    def _caption_updating(card: Card) -> bool:
+        return "radar forecast updating" in card.summary
+
+    def _gif_key(self, parts: dict[str, Any]) -> tuple:
+        return (parts["newest"], parts["nc_at"], len(parts["frames"]), parts["now_label"],
+                tuple((h.start, h.rain_pct, h.drying) for h in parts["hours"]))
+
+    async def _gif_for(self, parts: dict[str, Any]) -> bytes | None:
+        """The GIF for these inputs: the background build's if it matches, else built now."""
+        home = await self.home_px()
+        if not parts["frames"] or home is None:
+            return None
+        key = self._gif_key(parts)
+        if self._gif_cache is not None and self._gif_cache[0] == key:
+            return self._gif_cache[1]
+        gif = await asyncio.to_thread(self._gif, parts["frames"], parts["predicted"], home, parts["hours"],
+                                      parts["now_label"])
+        self._gif_cache = (key, gif)
+        return gif
+
+    def _prerender_soon(self) -> None:
+        """Start the background GIF build for the newest frame (one at a time)."""
+        if self._render_task is None or self._render_task.done():
+            self._render_task = asyncio.create_task(self._prerender())
+
+    async def _prerender(self) -> None:
+        try:
+            async with self._work:
+                card = await self._card()
+                if not self._caption_updating(card):
+                    self._ready = (self._clock(), card)
+        except Exception:  # noqa: BLE001 -- a failed build is retried by the next /rain or frame
+            logger.exception("Rain GIF background build failed")
+
     def _gif(self, frames: list[tuple[datetime, np.ndarray]], predicted: list[np.ndarray],
-             home: tuple[float, float], hours: list[outlook.HourOut]) -> bytes:
+             home: tuple[float, float], hours: list[outlook.HourOut], now_label: str) -> bytes:
         if self._base is None:
             self._base = rainmap.load_base()
         strip = [rainmap.Hour(f"{h.start:%H}", h.rain_pct, h.drying) for h in hours]
-        return rainmap.gif(self._base, frames, predicted, home, self.radius_km, strip,
-                           "Next 6 h: rain chance and laundry drying (rough)")
+        args = (self._base, frames, predicted, home, self.radius_km, strip,
+                "Next 6 h: rain chance and laundry drying (rough)")
+        if self.ffmpeg:
+            try:
+                return rainmap.mp4(*args, now_label=now_label, ffmpeg=self.ffmpeg)
+            except (OSError, subprocess.SubprocessError) as e:
+                logger.warning("Rain MP4 failed, sending a GIF instead: %s", e)
+        return rainmap.gif(*args, now_label=now_label, step=3)
