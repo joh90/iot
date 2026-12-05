@@ -203,7 +203,7 @@ point only; all approved users; alerts later. Research notes kept privately.
 | 11.13 | [x]    | Render at SCALE 9, smooth rain contours, palette with edge shades, 3x base map; built in the background  |
 | 11.14 | [x]    | Per-module review (10 agents, 22 confirmed): card blocked as fake claim, night laundry line, + 20 minor  |
 | 11.15 | [x]    | Shipped 7e02d4c: weather 54/54, skill +0.15 kept, Pi MP4 21 s in background, peak 180 MB; pushed         |
-| 11.16 | [ ]    | Forecast to +60 min (archive: slide beats 'stays put' to 60, 0.01-0.02 past 90); same marking all frames |
+| 11.16 | [x]    | Forecast to +60 min (slide beats 'stays put' to 60); shipped 411dd29: 54/54, Pi 29 s, peak 184 MB        |
 
 ## Later phases (coarse; split into numbered subtasks when started)
 
