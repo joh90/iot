@@ -52,7 +52,7 @@ def main() -> None:
              [(14, 80, "rain"), (15, 70, "rain"), (16, 45, "fair"), (17, 30, "fair"), (18, 20, "good"), (19, 15, "night")]]
     t = time.perf_counter()
     m = rainmap.mp4(base, obs, nc.frames, home, 5.0, hours, "Next 6 h (rough)")
-    print(f"full MP4 (13+6 frames)    {time.perf_counter() - t:6.2f} s  {len(m) // 1024} KB  rss {rss_mb():.0f} MB"
+    print(f"full MP4 (13+12 frames)   {time.perf_counter() - t:6.2f} s  {len(m) // 1024} KB  rss {rss_mb():.0f} MB"
           f"  ffmpeg peak {child_mb():.0f} MB")
     t = time.perf_counter()
     g = rainmap.gif(base, obs, nc.frames, home, 5.0, hours, "Next 6 h (rough)", step=3)

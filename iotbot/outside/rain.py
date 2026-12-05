@@ -5,7 +5,7 @@ frame arrives (the slow part on a Pi 3: ~3.5 s), saves the PNG to state/radar/ (
 packed into a zip after midnight, 30 days kept) and logs a summary row per frame to
 logs/radar-YYYY-MM.jsonl: what the calibration needs, kept long after the frames are pruned.
 
-A card is the GIF (last hour + 30 min forecast, 6 h strip) and a caption whose every number comes
+A card is the map (last hour + 60 min forecast, 6 h strip) and a caption whose every number comes
 from code. If the radar is missing the caption still goes out, saying so.
 """
 
@@ -574,7 +574,7 @@ class Rain:
 
     async def card(self) -> Card:
         """The card with its animation. It is built in the background after each new frame (about
-        20 s on a Pi 3 at the sharp size). Asked while that build runs, the last finished card goes
+        30 s on a Pi 3 at the sharp size). Asked while that build runs, the last finished card goes
         out at once instead (at most one frame older, and it says its own time)."""
         ready = self._ready
         if self._work.locked() and ready is not None and self._clock() - ready[0] < STALE_S:
@@ -606,7 +606,7 @@ class Rain:
             if not fresh:
                 head += f" (radar {age} min old, NEA late)"
             elif predicted:
-                head += " (last hour + 30 min forecast, rough)"
+                head += " (last hour + 60 min forecast, rough)"
             else:
                 head += " (last hour)"
             now_label = "now" if fresh else f"{age} min old"

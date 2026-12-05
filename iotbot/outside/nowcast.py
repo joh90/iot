@@ -8,6 +8,11 @@ Honest limits (research, 2026-12): in Singapore rain grows and dies in place mor
 so "it stays where it is" (persistence) is hard to beat even at +15..35 min, and a storm that
 forms overhead is never seen coming. The % is marked rough, persistence is logged next to every
 forecast, and past ~30 min the radar's weight fades towards NEA's 2 h text.
+
+How far the map's predicted frames go (110 days of archive, rain on the island map, rain cells
+blurred to ~5 km, 1 = perfect, ~0.5 = useful): sliding scores 0.67 at +30 min, 0.54 at +45 and 0.44
+at +60, against 0.61 / 0.48 / 0.40 for "it stays where it is"; by +90..+120 the lead over that is
+0.01-0.02. So the map shows +60 min and no further.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ STEP_MIN = 5
 MAX_KMH = 60.0                    # faster than this is a bad match, not weather
 MIN_PAIRS = 2                     # one frame pair alone (a run of 3 after a gap) cannot show agreement
 AGREE_PX = 1.5                    # px per 5 min: pairs this close to the median agree
+PRED_STEPS = 12                   # predicted frames, +5..+60 min (see the docstring)
 MIN_RAIN_PX = 150                 # too little rain on both frames to see motion
 PAIR_LAGS = (2, 3)                # frames apart (10 and 15 min)
 COVER = 0.02                      # rain "at home": at least 2% of the disc (~18 px, ~1.5 km2) at RAIN_LEVEL+
@@ -60,7 +66,7 @@ class Nowcast:
     nearest_km: float | None               # nearest echo to home (None = no rain in the frame)
     nearest_from: float | None             # compass bearing from home to it
     eta_min: int | None                    # first lead (min) the central member reaches home
-    frames: list[np.ndarray] = field(default_factory=list)   # predicted levels, +5..+30 min
+    frames: list[np.ndarray] = field(default_factory=list)   # predicted levels, +5..+60 min
 
 
 def motion(frames: list[np.ndarray]) -> Motion:
@@ -155,7 +161,7 @@ def nowcast(frames: list[np.ndarray], home: tuple[float, float], radius_km: floa
             hits30 += h30
             hits60 += h30 or h60                        # "next 60 min" includes the first 30
     near, frm = _nearest(rain, home)
-    preds = [shifted(now, m.dx * lead, m.dy * lead) for lead in range(1, 7)] if predict else []
+    preds = [shifted(now, m.dx * lead, m.dy * lead) for lead in range(1, PRED_STEPS + 1)] if predict else []
     return Nowcast(cover, level, m, hits30 / members, hits60 / members, cover >= COVER, near, frm,
                    0 if cover >= COVER else eta, preds)
 

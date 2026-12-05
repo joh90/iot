@@ -122,7 +122,7 @@ def test_rain_coming_from_the_west_gives_an_eta_and_a_chance():
     nc = nowcast.nowcast(frames, home, 5.0)
     assert nc.now_cover == 0 and not nc.persist
     assert nc.nearest_km is not None and round(nc.nearest_from) in range(260, 281)   # to the west
-    assert len(nc.frames) == 6
+    assert len(nc.frames) == nowcast.PRED_STEPS == 12
     for x0 in (100, 150, 200, 230):                                       # "next 60" includes the first 30
         far = nowcast.nowcast([blob(x0 + 3 * i, 240, r=15) for i in range(7)], home, 5.0)
         assert far.p60 >= far.p30
@@ -214,7 +214,7 @@ async def test_the_card_is_an_mp4_telegram_keeps_sharp(tmp_path):
                            "pix_fmt", "-of", "csv=p=0", "-"], input=card.gif, capture_output=True, check=True)
     codec, w, h, pix, n = info.stdout.decode().strip().split(",")
     assert codec == "h264" and pix == "yuv420p" and int(w) % 2 == 0 and int(h) % 2 == 0
-    assert int(w) >= rainmap.MAP_W and int(n) == 13 + (rainmap.HOLD - 1) + 6 + (rainmap.HOLD - 1)
+    assert int(w) >= rainmap.MAP_W and int(n) == 13 + (rainmap.HOLD - 1) + nowcast.PRED_STEPS + (rainmap.HOLD - 1)
     for broken in ("/nonexistent/ffmpeg", shutil.which("false")):               # missing, or dies mid-stream
         r.ffmpeg = broken
         r._last = r._gif_cache = None
@@ -455,7 +455,7 @@ async def test_card_caption_has_every_line_and_a_gif(tmp_path):
     await r.warm()
     card = await r.card()
     lines = card.caption.splitlines()
-    assert lines[0] == "Rain map 02:20 (last hour + 30 min forecast, rough)"
+    assert lines[0] == "Rain map 02:20 (last hour + 60 min forecast, rough)"
     assert lines[2].startswith("Home (5 km): dry, nearest rain") and "moving E" in lines[2]
     assert lines[3].startswith("Next 30 min: ") and lines[3].endswith("(rough)")
     assert any(x.startswith("NEA 2 h, Bedok: ") for x in lines)
@@ -519,7 +519,7 @@ async def test_stale_gauges_and_old_frames_are_left_out(tmp_path):
     # a frame from 3 hours earlier is in memory: the GIF keeps only the last hour
     r.frames[0] = (AT - timedelta(hours=3), r.frames[0][1])
     r._last = None
-    assert Image.open(io.BytesIO((await r.card()).gif)).n_frames == 12 + rainmap.HOLD - 1 + 6 + rainmap.HOLD - 1
+    assert Image.open(io.BytesIO((await r.card()).gif)).n_frames == 12 + rainmap.HOLD - 1 + nowcast.PRED_STEPS + rainmap.HOLD - 1
 
 
 async def test_a_late_frame_keeps_polling_and_a_gap_is_filled(tmp_path):

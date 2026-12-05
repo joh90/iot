@@ -21,7 +21,7 @@ Design decisions and the roadmap (AC state engine, scheduling, prompts, telemetr
   remotes, failed sends and who or what sent them, TV sends (buttons, chat, schedules), strangers, chat
   assistant use, and whether the LLM PC answers (default 7 days)
 - `/phone` sets up your phone for welcome-home and everyone-out offers (see "Presence" below)
-- `/rain` sends the rain map: the last hour of NEA radar plus a 30 min forecast, the chance of rain at
+- `/rain` sends the rain map: the last hour of NEA radar plus a 60 min forecast, the chance of rain at
   home, a 6 h outlook and laundry drying (see "Rain map" below). Weather questions in chat get it too
 - Plain messages in a private chat go to the chat assistant (see below), e.g. "a bit cooler in the
   bedroom", "off the office aircon at 7am weekdays", "is the bedroom aircon on?"
@@ -368,7 +368,7 @@ MP4 (1954 px wide) the bot encodes itself with a small ffmpeg built into the ima
 uploaded GIF into a 320 px video, so a GIF is only the fallback. It is redrawn in the background after
 every radar frame, so `/rain` answers in a few seconds:
 
-- **Map** (private chats only, like everything else): the island view of NEA's rain radar for the last hour (a frame every 5 minutes), then 30
+- **Map** (private chats only, like everything else): the island view of NEA's rain radar for the last hour (a frame every 5 minutes), then 60
   minutes of forecast frames, hatched and framed in orange "FORECAST ... (rough)". NEA's radar has only
   217 x 120 points over the island, so the rain is drawn as smooth contours, not big squares. A ring marks 5 km
   around home. Below the map, a strip shows the next 6 hours: chance of rain per hour and how well

@@ -57,7 +57,7 @@ class RainTools:
 
     def tools(self, actor: Actor) -> list[Tool]:
         return [Tool(
-            "rain", "The rain card for home: radar map of the last hour plus a 30 min forecast, rain now, "
+            "rain", "The rain card for home: radar map of the last hour plus a 60 min forecast, rain now, "
                     "chance in the next 30 and 60 min, a 6 h outlook and laundry drying. Call it for any question "
                     "about the weather, rain now or later, when rain stops, umbrellas or drying clothes. The card "
                     "is sent only when you call this tool.",
